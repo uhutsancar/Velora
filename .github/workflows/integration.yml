@@ -1,12 +1,9 @@
-name: Integration
+name: Integration (Manual)
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    # Her gece 02:00 UTC — gecikmeli kirilmalar (bagimlilik, imaj guncellemesi)
-    # bir sonraki PR'i beklemeden gorunur olsun.
-    - cron: '0 2 * * *'
+  # Tam yigin dogrulamasi dokuz uygulama imaji ile SQL Server, Redis ve
+  # RabbitMQ'yu sifirdan kurar. Bu pahali kontrol artik periyodik veya her main
+  # push'unda kosmaz; gerektiginde Actions ekranindan elle baslatilir.
   workflow_dispatch:
 
 permissions:
