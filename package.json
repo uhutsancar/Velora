@@ -1,0 +1,24 @@
+{
+  "name": "microservice_project",
+  "version": "1.0.0",
+  "description": "Velora is a production-minded e-commerce platform built on the original SellingBuddy microservice solution. It includes a customer storefront, a permission-aware back office, and an asynchronous checkout flow backed by real services and data stores.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/uhutsancar/Velora.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/uhutsancar/Velora/issues"
+  },
+  "homepage": "https://github.com/uhutsancar/Velora#readme"
+}

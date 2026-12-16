@@ -1,160 +1,271 @@
-# Velora
+<div align="center">
 
-Velora is a production-minded e-commerce platform built on the original
-SellingBuddy microservice solution. It includes a customer storefront, a
-permission-aware back office, and an asynchronous checkout flow backed by real
-services and data stores.
+<img src=".github/assets/hero.svg" width="100%" alt="Velora: e-commerce, stitched together by events. A storefront, a back office and six .NET services on RabbitMQ, SQL Server and Redis" />
 
-There is no mock API layer in the application. Local development uses SQL
-Server, Redis, RabbitMQ and Consul; the full stack can also run with Docker
-Compose or on Docker Desktop Kubernetes.
+<br/>
+<br/>
+
+**A leather goods store with a customer storefront, a back office<br/>and an event-driven checkout that does not oversell.**
+
+<br/>
+
+![.NET](https://img.shields.io/badge/.NET-10-12100E?style=flat-square&logo=dotnet&logoColor=white)
+![React](https://img.shields.io/badge/React-18-12100E?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-12100E?style=flat-square&logo=typescript&logoColor=3178C6)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-3-12100E?style=flat-square&logo=rabbitmq&logoColor=FF6600)
+![SQL Server](https://img.shields.io/badge/SQL_Server-2022-12100E?style=flat-square)
+![Redis](https://img.shields.io/badge/Redis-7-12100E?style=flat-square&logo=redis&logoColor=FF4438)
+<br/>
+![Docker](https://img.shields.io/badge/Docker-Compose-12100E?style=flat-square&logo=docker&logoColor=2496ED)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-Helm-12100E?style=flat-square&logo=kubernetes&logoColor=326CE5)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-OTLP-12100E?style=flat-square&logo=opentelemetry&logoColor=F5A800)
+
+<br/>
+
+[Storefront](#the-storefront) ·
+[Back office](#the-back-office) ·
+[Architecture](#architecture) ·
+[Checkout](#how-a-checkout-works) ·
+[Reliability](#reliability) ·
+[Getting started](#getting-started) ·
+[Testing](#testing) ·
+[Limitations](#known-limitations)
+
+</div>
+
+---
+
+Velora is a full shop: customers browse, filter, save favourites, apply coupons and order; staff manage the catalogue, promotions and orders from a separate admin app. Behind both sit an API gateway and six .NET services, each with its own job and, where it needs one, its own database.
+
+The interesting part is what happens after someone presses **Complete order**. The basket is priced again on the server, stock is held before payment, and every later step travels as an event that can be retried, rejected or undone.
 
 > [!IMPORTANT]
-> Velora is ready for local development and sandbox demonstrations, not for
-> real-money production sales. Production payment mode fails closed until a
-> real PSP adapter, signed webhooks, refunds and reconciliation are implemented.
-> See [Production readiness](#production-readiness) for the remaining gates.
+> Payments run in sandbox mode only. There is no real payment provider yet, so in production mode the Payment service declines every charge. See [known limitations](#known-limitations).
 
-## Highlights
+## The storefront
 
-- Two independently deployable React applications: a customer storefront and an
-  MUI-based admin panel.
-- Authentication, rotating refresh tokens, roles, fine-grained permissions,
-  address management and customer-owned resources.
-- Product search, facets, categories, brands, variants, reviews, wishlists,
-  coupons, campaigns, media uploads and inventory management.
-- Idempotent checkout with server-authoritative pricing, durable stock
-  reservations, transactional outboxes and service-specific dead-letter queues.
-- RabbitMQ as the active event transport, with Azure Service Bus available as an
-  explicit opt-in transport.
-- Shared RFC 9457 error responses, health probes, correlation IDs and
-  OpenTelemetry instrumentation.
-- Docker Compose, Helm and Docker Desktop Kubernetes workflows with automated
-  verification scripts.
-- A deterministic demo catalogue with 47 products, 8 brands, 5 root categories,
-  23 subcategories, 6 campaigns and 5 coupons.
+<p align="center"><img src=".github/assets/storefront-home.webp" width="100%" alt="Storefront home page with the autumn leather collection campaign" /></p>
 
-The latest documented live-stack verification was run on 24 November 2026
-against Docker Compose and Docker Desktop Kubernetes. It includes the complete
-HTTP flow, the RabbitMQ saga, concurrent stock contention and broker recovery;
-see [the live test report](docs/CANLI-TEST-SONUCLARI-2026-11-24.md).
+<table>
+<tr>
+<td width="50%"><img src=".github/assets/storefront-listing.webp" alt="Product listing with price, brand and colour filters and a result count for each" /></td>
+<td width="50%"><img src=".github/assets/storefront-product.webp" alt="Product page for a brown leather briefcase with colour options, quantity and add to cart" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Filters with live counts for brand, colour and price</sub></td>
+<td align="center"><sub>Product page with variants, stock and reviews</sub></td>
+</tr>
+<tr>
+<td><img src=".github/assets/storefront-cart.webp" alt="Cart with two products and the VELORA10 coupon applied" /></td>
+<td><img src=".github/assets/storefront-orders.webp" alt="Customer order history with paid and shipped orders" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Cart with a coupon, priced by the server</sub></td>
+<td align="center"><sub>Order history and status in the customer account</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="33%"><img src=".github/assets/mobile-home.webp" alt="Home page on a phone" /></td>
+<td width="33%"><img src=".github/assets/mobile-product.webp" alt="Product page on a phone" /></td>
+<td width="33%"><img src=".github/assets/mobile-cart.webp" alt="Cart on a phone" /></td>
+</tr>
+</table>
+
+- Search, categories, campaigns, wishlist, reviews, address book and order tracking
+- Turkish and English interface. Catalogue content is in Turkish
+- Each route is its own chunk, with metadata and structured data for search engines
+- Cookie consent by category, help centre and legal pages
+
+## The back office
+
+<p align="center"><img src=".github/assets/admin-dashboard.webp" width="100%" alt="Admin dashboard with revenue, order count, average basket, a 30-day sales trend and order statuses" /></p>
+
+<table>
+<tr>
+<td width="50%"><img src=".github/assets/admin-product-editor.webp" alt="Product editor with details, pricing, margin, classification and stock" /></td>
+<td width="50%"><img src=".github/assets/admin-campaigns.webp" alt="Campaign management with six published campaigns" /></td>
+</tr>
+<tr>
+<td align="center"><sub>Product editor: pricing and margin, images, variants, SEO</sub></td>
+<td align="center"><sub>Campaigns that feed the storefront home page</sub></td>
+</tr>
+</table>
+
+- Products, categories, brands, reviews, coupons, campaigns, orders and customers
+- Sales trend, best sellers, stock value and low-stock warnings
+- Three roles built from twelve permissions such as `products.write` and `orders.read`. The menu hides what you cannot use, and the API checks every request again
+
+<sub>Screenshots are from a local stack. Products come from the built-in seed; customers, orders and order dates are sample data.</sub>
+
+---
 
 ## Architecture
 
+<p align="center"><img src=".github/assets/architecture.svg" width="100%" alt="Storefront and admin call the API gateway, which routes to Identity, Catalog, Basket and Order over HTTP. Basket, Catalog, Order, Payment and Notification exchange events through RabbitMQ" /></p>
+
+| Service | Responsibility | Data |
+|---|---|---|
+| [Identity](SellingBuddy/src/Services/IdentityService) | Accounts, roles, permissions, sessions, addresses | SQL Server |
+| [Catalog](SellingBuddy/src/Services/CatalogService) | Products, search, media, promotions, reviews, stock reservations | SQL Server + media volume |
+| [Basket](SellingBuddy/src/Services/BasketService) | Cart, wishlist, coupon use, accepting a checkout | Redis |
+| [Order](SellingBuddy/src/Services/OrderService) | Order status, saga coordination, sales analytics | SQL Server |
+| [Payment](SellingBuddy/src/Services/PaymentService) | Sandbox payment step | – |
+| [Notification](SellingBuddy/src/Services/NotificationService) | Order, payment and low-stock messages, written to the log for now | – |
+| [API Gateway](SellingBuddy/src/ApiGateways/WebApiGateway) | Routing, token pre-check, rate limits, timeouts | – |
+
+Services never read each other's database. They share only small building blocks for [security, errors and telemetry](SellingBuddy/src/BuildingBlocks/Common) and the [event bus](SellingBuddy/src/BuildingBlocks/EventBus), which can also run on Azure Service Bus.
+
+---
+
+## How a checkout works
+
+<p align="center"><img src=".github/assets/checkout-journey.svg" width="100%" alt="A checkout in six steps: quote, accept, reserve, pay, settle and notify, with the order status under each step and what happens when one fails" /></p>
+
+The customer gets an answer as soon as the order is accepted. Stock, payment and the final status follow within a second or two.
+
+<details>
+<summary><b>Full sequence diagram</b></summary>
+<br/>
+
 ```mermaid
-flowchart TB
-    Store[Storefront :5173] --> Gateway[Ocelot API Gateway :5000]
-    Admin[Admin :5174] --> Gateway
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant B as Basket
+    participant K as Catalog
+    participant O as Order
+    participant P as Payment
+    participant N as Notification
 
-    Gateway --> Identity[Identity :5005]
-    Gateway --> Catalog[Catalog :5004]
-    Gateway --> Basket[Basket :5003]
-    Gateway --> Order[Order :5002]
-
-    Identity --> IdentityDb[(Identity SQL)]
-    Catalog --> CatalogDb[(Catalog SQL)]
-    Basket --> Redis[(Redis)]
-    Order --> OrderDb[(Order SQL)]
-
-    Basket -- OrderCreated --> Broker[(RabbitMQ)]
-    Broker --> Catalog
-    Broker --> Order
-    Order -- OrderStarted --> Broker
-    Broker --> Payment[Payment]
-    Payment -- Payment result --> Broker
-    Broker --> Notification[Notification]
+    C->>B: POST /basket/checkout with x-request-id
+    B->>K: Price this cart and coupon
+    K-->>B: Authoritative quote
+    B--)O: OrderCreated
+    B--)K: OrderCreated
+    B-->>C: 202 Accepted
+    O->>O: Save the order
+    K->>K: Hold stock and coupon in one transaction
+    alt Stock is available
+        K--)O: StockReservationConfirmed
+        O--)P: OrderStarted
+        alt Payment approved
+            P--)O: OrderPaymentSuccess
+            O--)K: OrderPaid, reservation consumed
+            O--)N: OrderPaid and OrderStatusChanged
+        else Payment declined
+            P--)O: OrderPaymentFailed, order cancelled
+            P--)K: OrderPaymentFailed, stock released
+        end
+    else Out of stock
+        K--)O: StockReservationRejected, order cancelled
+    end
 ```
 
-The gateway uses Consul service discovery during local `dotnet run`
-development. Docker Compose and Kubernetes use platform DNS and the generated
-`ocelot.k8s.json` route table instead.
+</details>
 
-### Services
+### Events
 
-| Component | Responsibility | Data store |
-|---|---|---|
-| Identity | Users, roles, permissions, sessions and addresses | SQL Server |
-| Catalog | Products, taxonomy, media, promotions, reviews and inventory | SQL Server + media volume |
-| Basket | Basket, wishlist, coupon application and checkout acceptance | Redis |
-| Order | Order aggregate, status state machine, analytics and saga coordination | SQL Server |
-| Payment | Sandbox payment step; production is disabled until a PSP is integrated | — |
-| Notification | Event-driven notification handlers; currently writes to logs | — |
-| API Gateway | Routing, authentication pre-checks, rate limits and timeouts | — |
+<p align="center"><img src=".github/assets/event-map.svg" width="100%" alt="Nine events and which service publishes or consumes each: 15 subscriptions in total" /></p>
 
-### Checkout flow
+### Order status
 
-1. Basket asks Catalog for an authoritative quote and protects the request with
-   an idempotency key and payload hash.
-2. Basket publishes `OrderCreated` and returns `202 Accepted`.
-3. Order creates the aggregate while Catalog reserves stock transactionally.
-4. A successful reservation starts Payment; a rejected reservation cancels the
-   order before payment.
-5. Payment success marks the order paid and consumes the reservation. Payment
-   failure cancels the order and releases the reservation.
-6. Notification consumes payment, order-status and low-stock events.
+<p align="center"><img src=".github/assets/order-states.svg" width="100%" alt="Order status goes from awaitingvalidation to stockconfirmed, paid and shipped. Cancellation is possible only before payment" /></p>
 
-RabbitMQ uses one durable queue per service/event pair and a service-specific
-dead-letter exchange. Order and Catalog persist outgoing integration events in
-transactional outboxes. The complete event matrix is exercised by
-`scripts/verify-eventbus.py`.
+---
 
-## Technology
+## Reliability
 
-| Area | Stack |
-|---|---|
-| Backend | .NET 10, ASP.NET Core, EF Core, MediatR |
-| Gateway and discovery | Ocelot, Consul |
-| Messaging | RabbitMQ; optional Azure Service Bus |
-| Data | SQL Server 2022, Redis 7 |
-| Frontend | React 18, TypeScript, Vite 6, pnpm workspaces |
-| Storefront | Redux Toolkit/RTK Query, Tailwind CSS, Framer Motion, i18next |
-| Admin | MUI, MUI Data Grid, ECharts, Redux Toolkit/RTK Query |
-| Validation and tests | Zod, Vitest, Testing Library, Playwright, MSTest |
-| Operations | Docker Compose, Helm, Kubernetes, OpenTelemetry, GitHub Actions |
+### Two people cannot buy the last item
 
-## Requirements
+<p align="center"><img src=".github/assets/stock-race.svg" width="100%" alt="Recorded test: five buyers check out the last four items at once. Four orders are paid, the fifth is cancelled without a charge, and stock ends at zero" /></p>
 
-- [.NET SDK 10.0.301](global.json)
-- Node.js 20.11 or newer
-- pnpm 9.12 (`corepack enable` can install the pinned package manager)
-- Docker Desktop with Docker Compose
-- Windows PowerShell 5.1 or PowerShell 7+ for the provided Windows scripts
-- Python 3 for the live verification scripts
-- Optional: `kubectl` and Helm for Kubernetes
+Catalog holds every line of an order in one serializable SQL transaction, so either the whole order gets its stock or none of it does. A hold that is never paid for expires after 15 minutes, and the stock and coupon become available again.
 
-## Quick start with Docker Compose
+### An event is not lost between the database and the broker
 
-This is the shortest way to run the complete stack. For hot reload and debugger
-support, use [local development](#local-development) instead.
+<p align="center"><img src=".github/assets/outbox.svg" width="100%" alt="Transactional outbox: the change and the event are saved in one SQL transaction, a worker publishes the event with broker confirms, and failed messages go to a dead-letter queue" /></p>
 
-### 1. Create local configuration
+<details>
+<summary><b>Repeated requests and repeated events</b></summary>
+<br/>
+
+- Every checkout carries a UUID in `x-request-id`. Sending the same request again returns the same answer and creates nothing new. Reusing the id for a different request returns `409`.
+- That UUID becomes the order id, so a redelivered `OrderCreated` finds the existing order and the existing reservation.
+- Prices, discounts and stock numbers sent by the browser are ignored. Basket asks Catalog again right before accepting.
+- Cart writes use a version check in Redis, so two open tabs cannot silently overwrite each other.
+
+</details>
+
+<details>
+<summary><b>Security</b></summary>
+<br/>
+
+- **Passwords** use PBKDF2-HMAC-SHA256 with 100,000 iterations and a salt per user. Five wrong attempts lock the account for 15 minutes.
+- **Sessions** use a 60-minute access token and a 14-day refresh token that changes on every use and is stored only as a hash. Reusing an old one signs the user out everywhere.
+- **Ownership** comes from the token, never from an id in the request body.
+- **Card data** never enters the system. Only an opaque provider token is accepted.
+- **Rate limits** per client and minute: 10 sign-ins, 5 registrations, 10 checkouts, 30 media requests, 300 for everything else.
+- **Uploads** are checked for type and size and saved under generated names.
+- **Containers** run as a non-root user. In Kubernetes they also have a read-only file system and no extra capabilities.
+- **CI** scans for leaked secrets and vulnerable dependencies, generates an SBOM and signs the images.
+
+</details>
+
+<details>
+<summary><b>Errors, health and tracing</b></summary>
+<br/>
+
+- Every service returns RFC 9457 problem details with an error code and a trace id. Details stay hidden in production.
+- Liveness and readiness are separate, so a database outage takes a service out of traffic without restarting it.
+- OpenTelemetry traces follow a request through HTTP, SQL and RabbitMQ. Point the OTLP exporter at your own collector; none is included.
+
+</details>
+
+---
+
+## Getting started
+
+You need **Docker Desktop** and **PowerShell**. SQL Server, RabbitMQ, Redis and nine application containers run together, so 6 GB of memory or more for Docker is recommended.
+
+### 1. Clone and create `.env`
+
+The repository contains no secrets and no template for them. This creates a local file with fresh random values:
 
 ```powershell
-New-Item -ItemType File -Path .env -ErrorAction SilentlyContinue
-notepad .env
+git clone https://github.com/uhutsancar/Velora.git
+cd Velora
 ```
 
-Environment templates are intentionally not stored in the repository. Obtain
-deployment values through the team's secure channel, generate every secret
-locally, and never commit `.env`. At minimum, provide the required signing, SQL,
-Redis and RabbitMQ values plus the optional bootstrap-admin credentials.
-
-For a local full-stack run, use browser-reachable origins:
-
-```dotenv
+```powershell
+if (Test-Path .env) { throw '.env already exists' }
+function New-Secret { [guid]::NewGuid().ToString('N') }
+$sql = "Aa1!$(New-Secret)"; $rabbit = New-Secret; $admin = "Aa1!$(New-Secret)"
+@"
+AUTH_SIGNING_KEY=$(New-Secret)$(New-Secret)
+SQL_SA_PASSWORD=$sql
+VELORA_SQL_PASSWORD=$sql
+REDIS_PASSWORD=$(New-Secret)
+RABBITMQ_USER=velora
+RABBITMQ_PASSWORD=$rabbit
+EventBus__UserName=velora
+EventBus__Password=$rabbit
+VELORA_RABBITMQ_USER=velora
+VELORA_RABBITMQ_PASSWORD=$rabbit
+SEED_ADMIN_EMAIL=admin@velora.com
+SEED_ADMIN_PASSWORD=$admin
+VELORA_SEED_ADMIN_PASSWORD=$admin
+VELORA_ADMIN_EMAIL=admin@velora.com
+VELORA_ADMIN_PASSWORD=$admin
 API_PUBLIC_URL=http://localhost:5000
 MEDIA_PUBLIC_URL=http://localhost:5000
 STOREFRONT_ORIGIN=http://localhost:8080
 ADMIN_ORIGIN=http://localhost:8081
-
-# Local sandbox checkout only; never use these flags for real payments.
 PAYMENT_MODE=Sandbox
 PAYMENT_ALLOW_SANDBOX=true
+"@ | Set-Content .env -Encoding ascii
 ```
-
-If `STOREFRONT_PORT` or `ADMIN_PORT` is changed, update the matching origin as
-well. `MEDIA_PUBLIC_URL` must be an origin without `/media`; media paths already
-include that prefix.
 
 ### 2. Build and start
 
@@ -163,247 +274,58 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml ps
 ```
 
-The first build creates nine images and can take several minutes. Wait for the
-data services to become healthy before judging the application services.
+The first build takes several minutes. If RabbitMQ is slow on its first start and Compose reports it as unhealthy, run `up -d` again.
 
-| Surface | Default URL | Credentials |
+| What | Address | Sign in with |
 |---|---|---|
-| Storefront | http://localhost:8080 | Register a customer account |
-| Admin | http://localhost:8081 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` from `.env` |
-| API Gateway | http://localhost:5000 | — |
-| RabbitMQ UI | http://127.0.0.1:15673 | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` from `.env` |
+| Storefront | http://localhost:8080 | Register a new account |
+| Admin | http://localhost:8081 | `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` from `.env` |
+| API gateway | http://localhost:5000 | – |
+| RabbitMQ | http://localhost:15673 | `RABBITMQ_USER` and `RABBITMQ_PASSWORD` from `.env` |
 
-No admin is created when the seed credentials are blank. Seed credentials are
-only a bootstrap mechanism and should be changed after first use.
+### 3. Place an order
 
-Useful lifecycle commands:
+The database starts with 47 products, 8 brands, 6 campaigns and 5 coupons. Add something to the cart, try the coupon `VELORA10` and go to checkout. The payment field is filled with `sandbox_approved_demo`. Change it to anything else to see a declined payment cancel the order and release the stock.
+
+`docker compose -f docker-compose.prod.yml down` stops everything and keeps the data. Add `-v` to delete it.
+
+<details>
+<summary><b>Develop with hot reload</b></summary>
+<br/>
+
+Only the infrastructure runs in Docker here. You also need the [.NET SDK 10.0.301](global.json), Node.js 20.11 or newer and pnpm 9.
 
 ```powershell
-docker compose -f docker-compose.prod.yml logs -f gateway
-docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate storefront admin
-docker compose -f docker-compose.prod.yml down
+.\scripts\run-backend.ps1     # starts the infrastructure, then each service in its own window
 ```
 
-The frontend containers receive their API, media and site origins at startup
-through `/config.js` and the generated Content Security Policy. Changing those
-values requires recreating the frontend containers, not rebuilding their
-images. The `VITE_*` build arguments remain fallbacks for non-container builds.
-
-## Local development
-
-Local development runs only the infrastructure in Docker. Backend services run
-from the .NET SDK, and both frontends run from Vite.
-
-### 1. Prepare the environment
+In a second terminal:
 
 ```powershell
-New-Item -ItemType File -Path .env -ErrorAction SilentlyContinue
-# Fill .env from your private configuration source, then load it into every backend shell.
-. .\scripts\load-env.ps1
-```
-
-Keep these local values aligned:
-
-- `SQL_SA_PASSWORD` = `VELORA_SQL_PASSWORD`
-- `RABBITMQ_USER` = `EventBus__UserName` = `VELORA_RABBITMQ_USER`
-- `RABBITMQ_PASSWORD` = `EventBus__Password` = `VELORA_RABBITMQ_PASSWORD`
-- `SEED_ADMIN_PASSWORD` = `VELORA_SEED_ADMIN_PASSWORD` =
-  `VELORA_ADMIN_PASSWORD` when the admin and verification scripts use the same
-  account
-
-The leading dot in `. .\scripts\load-env.ps1` matters: it loads the variables
-into the current PowerShell session so child processes inherit them.
-
-### 2. Start infrastructure
-
-```powershell
-.\scripts\start-infrastructure.ps1
-```
-
-| Dependency | Local endpoint |
-|---|---|
-| SQL Server | `localhost,1444` |
-| Redis | `localhost:6379` |
-| RabbitMQ | `localhost:5672` · UI: http://localhost:15672 |
-| Consul | http://localhost:8500 |
-
-### 3. Start backend services
-
-Start each command in its own PowerShell window after loading `.env`. Start the
-gateway last so the other APIs have time to register with Consul.
-
-```powershell
-dotnet run --project SellingBuddy/src/Services/IdentityService/IdentityService.Api --urls http://localhost:5005
-dotnet run --project SellingBuddy/src/Services/CatalogService/CatalogService.Api --urls http://localhost:5004
-dotnet run --project SellingBuddy/src/Services/BasketService/BasketService.Api --urls http://localhost:5003
-dotnet run --project SellingBuddy/src/Services/OrderService/OrderService.Api --urls http://localhost:5002
-dotnet run --project SellingBuddy/src/Services/PaymentService/PaymentService.Api --urls http://localhost:5001
-dotnet run --project SellingBuddy/src/Services/NotificationService/NotificationService --urls http://localhost:5006
-dotnet run --project SellingBuddy/src/ApiGateways/WebApiGateway/Web.ApiGateway --urls http://localhost:5000
-```
-
-Development Swagger endpoints are available on the HTTP APIs, for example
-http://localhost:5005/swagger and http://localhost:5004/swagger. Payment and
-Notification work primarily through the event bus; their HTTP surface is for
-health checks and, for Payment, development Swagger.
-
-### 4. Start the frontends
-
-```powershell
-Set-Location velora
+cd velora
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-- Storefront: http://localhost:5173
-- Admin: http://localhost:5174
-- Admin login: `admin@velora.com` and `VELORA_SEED_ADMIN_PASSWORD`, unless the
-  seed email was overridden
-
-The detailed Turkish walkthrough covers manual startup, Docker Compose,
-Kubernetes and common setup errors:
-[docs/LOKAL-CALISTIRMA.md](docs/LOKAL-CALISTIRMA.md).
-
-## Demo data and media
-
-Catalog seeding is deterministic and idempotent. A new database receives:
-
-- 47 products across Kadın, Erkek, Aksesuar, Seyahat and Ofis
-- 23 subcategories and 8 Velora house brands
-- Product variants, reviews, stock and sales data
-- 6 campaigns
-- 5 coupons: `VELORA10`, `SEYAHAT15`, `KARGO`, `HOSGELDIN250` and `OFIS20`
-
-Curated catalogue images live in
-`SellingBuddy/src/Services/CatalogService/CatalogService.Api/wwwroot/media/catalog/`
-and are served through `/media/catalog/*`. The seeder upgrades retired
-`picsum.photos` placeholders in existing databases without changing media
-uploaded through the admin panel.
-
-The storefront keeps presentation copies in
-`velora/apps/storefront/public/showcase/`. Its editorial home-page content is a
-graceful fallback while Catalog is unavailable or not yet seeded; API data wins
-as soon as it is present.
-
-## API overview
-
-All browser clients call the API Gateway. The main route groups are:
-
-| Route group | Purpose |
+| What | Address |
 |---|---|
-| `/auth`, `/addresses` | Authentication, account and address book |
-| `/products`, `/categories`, `/brands`, `/campaigns` | Public catalogue and discovery |
-| `/basket`, `/basket/wishlist`, `/coupons/validate` | Customer basket, wishlist and discounts |
-| `/orders` | Customer order history, details and cancellation |
-| `/admin/*` | Permission-gated catalogue, promotion, order and analytics operations |
-| `/users`, `/roles` | Permission-gated staff administration |
-| `/media/*` | Catalogue and uploaded media |
+| Storefront | http://localhost:5173 |
+| Admin | http://localhost:5174 |
+| API gateway | http://localhost:5000 |
+| Swagger | http://localhost:5005/swagger (Identity), `:5004` (Catalog), `:5003` (Basket), `:5002` (Order) |
+| Consul | http://localhost:8500 |
+| RabbitMQ | http://localhost:15672 |
+| SQL Server | `localhost,1444` |
 
-Public storefront reads are anonymous. Customer routes require a valid customer
-token, while back-office operations enforce API-side permission policies such
-as `products.write`, `orders.read` and `analytics.read`. Hiding a control in the
-admin UI is never the authorization boundary.
+The gateway starts last because it finds the other services through Consul. Compose and Kubernetes use their own DNS instead. To start services one by one, follow the [command list](docs/CALISTIRMA-KOMUTLARI.md).
 
-## Testing and verification
+</details>
 
-### Frontend
+<details>
+<summary><b>Run on Kubernetes</b></summary>
+<br/>
 
-```powershell
-Set-Location velora
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm test:e2e     # requires the running backend
-```
-
-The current unit-test inventory is 127 tests: 80 in `packages/shared`, 30 in
-the storefront and 17 in the admin application.
-
-### Backend and live stack
-
-```powershell
-dotnet restore SellingBuddy.sln
-dotnet build SellingBuddy.sln -c Release --no-restore
-dotnet test SellingBuddy.sln -c Release --no-build
-
-# The following commands require a running stack and loaded .env values.
-python scripts/verify-stack.py       # 61 HTTP and business-flow checks
-python scripts/verify-eventbus.py    # 34 topology and message-flow checks
-python scripts/verify-live-load.py   # stock contention, queues and latency percentiles
-python scripts/verify-chart.py       # 54 Helm-chart invariants; no running stack needed
-```
-
-RabbitMQ and Azure Service Bus round-trip tests skip when their broker is not
-configured. In CI, RabbitMQ is provisioned so its transport tests execute
-instead of producing a misleading brokerless green run.
-
-## Configuration and secrets
-
-All `.env` variants, including example and template files, are ignored by Git
-and excluded from Docker build contexts. Keep environment configuration in a
-local file or an external secret store; never add an exception for an env file.
-
-.NET configuration follows the normal precedence rules: `appsettings.json`,
-environment-specific settings, then environment variables. Nested keys use
-double underscores, so `AuthConfig:Secret` maps to `AuthConfig__Secret`.
-
-Outside `Development`, services fail at startup when signing keys, connection
-strings or other required values are absent. Development keeps a non-production
-JWT key but still requires local SQL and RabbitMQ credentials from the loaded
-environment.
-
-RabbitMQ is the repository default and the currently documented runtime:
-
-```dotenv
-EVENTBUS_TYPE=RabbitMQ
-EVENTBUS_TOPIC=SellingBuddyEventBus
-```
-
-Azure Service Bus is opt-in. It requires
-`EVENTBUS_TYPE=AzureServiceBus` and a valid
-`EventBus__ConnectionString`; services refuse to start if Azure is selected
-without one. The helper scripts intentionally do not delete Azure resources:
-
-```powershell
-.\scripts\use-azure-eventbus.ps1
-.\scripts\use-rabbitmq-eventbus.ps1
-```
-
-## Security model
-
-- Passwords use PBKDF2-HMAC-SHA256 with per-user salts and constant-time
-  comparison.
-- Access tokens expire after 60 minutes; refresh tokens rotate, are stored
-  hashed, and detect family reuse.
-- Repeated login failures trigger account lockout and auth endpoints are rate
-  limited.
-- Customer ownership is derived from the authenticated token, never trusted
-  from request-body user IDs.
-- PAN, CVV and card-expiry fields are absent from the active domain, database
-  and event contracts; only an opaque payment-provider reference travels.
-- Media uploads enforce type and size allow-lists, generated filenames and path
-  traversal guards.
-- Frontend containers run as non-root and generate CSP plus standard security
-  headers at startup.
-- CI runs build/test gates, secret scanning, dependency/file-system scanning,
-  SBOM generation and container checks.
-
-Browser sessions currently use separate `localStorage` keys for Storefront and
-Admin. This prevents cross-application session reuse but remains an XSS-sensitive
-storage model; a same-site BFF/HttpOnly-cookie design is a future hardening item.
-
-## Deployment
-
-The repository supports three deployment paths:
-
-| Path | Intended use | Entry point |
-|---|---|---|
-| SDK + Vite | Daily development and debugging | This README / local guide |
-| Docker Compose | Complete self-contained stack | `docker-compose.prod.yml` |
-| Helm on Kubernetes | Docker Desktop local cluster and environment-specific manifests | `deploy/charts/velora` |
-
-For local Kubernetes:
+Turn on Kubernetes in Docker Desktop and install Helm, then:
 
 ```powershell
 . .\scripts\load-env.ps1
@@ -412,119 +334,123 @@ For local Kubernetes:
 .\scripts\velora-k8s.ps1 open
 ```
 
-Default Kubernetes endpoints are Storefront `:30080`, Admin `:30081` and API
-Gateway `:30000`. Full instructions are in [deploy/README.md](deploy/README.md).
+Storefront is on port `30080`, admin on `30081` and the gateway on `30000`. One Helm chart covers all nine workloads, with values for local, dev, staging and production. Migrations run as separate Jobs before a rollout. Details are in the [Kubernetes guide](deploy/README.md).
 
-The Helm chart includes environment values, migration Jobs, health probes,
-ServiceAccounts, HPA/PDB options and NetworkPolicies. Argo CD is not configured
-yet; deployment currently uses `helm upgrade` through the provided tooling.
+</details>
 
-### Production notes
+<details>
+<summary><b>If something does not work</b></summary>
+<br/>
 
-- Terminate TLS at an ingress or reverse proxy and keep data services private.
-- Use managed SQL, Redis, broker, object storage and a real secret store rather
-  than the self-contained development dependencies.
-- Storefront/Admin origins are also the backend CORS allow-list and must exactly
-  match the browser origins.
-- Frontend runtime URL changes require container recreation; code changes require
-  rebuilding only the affected images.
-- Database migrations run on service startup in local development. Kubernetes
-  disables that behavior and gates rollout with dedicated migration Jobs.
-- Uploaded Catalog media currently uses a persistent volume and keeps Catalog at
-  one replica; move media to object storage before horizontal scaling.
+| Problem | Fix |
+|---|---|
+| `VELORA_SQL_PASSWORD tanimli degil` | Load `.env` into that terminal: `. .\scripts\load-env.ps1`. The dot at the start matters |
+| RabbitMQ rejects the password | It reads the credentials only when its volume is first created. Restore the old values, or delete the volume with `down -v`, which also deletes the other local data |
+| The gateway answers `502` | A service behind it is still starting. With hot reload, check its health at http://localhost:8500 |
+| An order stays at `stockconfirmed` | Payment is not running or cannot reach RabbitMQ. After 15 minutes the hold expires and the order is cancelled |
+| Every payment is declined | `PAYMENT_MODE=Sandbox` and `PAYMENT_ALLOW_SANDBOX=true` must both be set |
+| Product images return `404` | `MEDIA_PUBLIC_URL` must not end with `/media` |
+| Services crash or restart at random | Usually too little memory. Run Compose or Kubernetes, not both |
 
-## Production readiness
+</details>
 
-The local sandbox purchase flow is implemented and verified, but the following
-items remain release gates:
+---
 
-- Real PSP integration, signed webhooks, refunds, cancellation and settlement
-  reconciliation
-- A durable acceptance boundary for Basket checkout and a common transactional
-  inbox for every consumer
-- Production TLS, vault-backed secret rotation, managed data services and
-  backup/restore drills
-- Object storage and content processing for uploaded media
-- A real email/SMS provider with delivery tracking
-- External telemetry backend, dashboards, alerts and approved SLO/load targets
-- MFA/account recovery, formal audit trails and production authorization review
-- Versioned API contracts and a staged migration/rollback exercise
+## Testing
 
-The detailed, evidence-linked status matrix is maintained in
-[docs/URETIME-HAZIRLIK-DURUMU.md](docs/URETIME-HAZIRLIK-DURUMU.md).
+```powershell
+cd velora
+pnpm lint
+pnpm typecheck
+pnpm test          # 127 unit tests
+pnpm test:e2e      # browser tests, needs the running backend
+```
+
+```powershell
+dotnet test SellingBuddy.sln -c Release
+```
+
+Most confidence comes from scripts that use a running system the way a customer and an administrator would:
+
+| Script | What it checks | Checks |
+|---|---|---:|
+| [`verify-stack.py`](scripts/verify-stack.py) | Every API area, a full purchase, permissions, admin changes reaching the storefront | 61 |
+| [`verify-eventbus.py`](scripts/verify-eventbus.py) | Each event reaches each queue and has its effect, nothing lands in a dead-letter queue | 34 |
+| [`verify-live-load.py`](scripts/verify-live-load.py) | Simultaneous buyers, stock never below zero, latency | 23 |
+| [`verify-chart.py`](scripts/verify-chart.py) | Helm chart rules for every environment. Needs no running stack | 54 |
+
+```powershell
+. .\scripts\load-env.ps1
+$env:VELORA_RABBITMQ = 'http://127.0.0.1:15673'   # Compose port; leave it out with hot reload
+python scripts/verify-stack.py
+```
+
+They create test customers and orders, so use a stack whose data you do not need. The [last recorded run](docs/CANLI-TEST-SONUCLARI-2026-11-24.md), on 24 November 2026, passed on both Compose and Kubernetes. It also restarted RabbitMQ, and all 15 consumers reconnected on their own.
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| **Backend** | .NET 10, ASP.NET Core, EF Core 10, MediatR, Polly |
+| **Gateway** | Ocelot, with Consul for local development |
+| **Messaging** | RabbitMQ. Azure Service Bus as an option |
+| **Data** | SQL Server 2022, Redis 7 |
+| **Storefront** | React 18, TypeScript, Vite 6, Redux Toolkit Query, Tailwind CSS, Framer Motion, i18next |
+| **Admin** | React 18, TypeScript, Vite 6, Redux Toolkit Query, MUI, MUI Data Grid, ECharts |
+| **Shared frontend code** | pnpm workspace with the API client, Zod schemas, translations and design tokens |
+| **Tests** | MSTest, Vitest, Testing Library, Playwright |
+| **Operations** | Docker Compose, Helm, OpenTelemetry, GitHub Actions |
 
 ## Repository layout
 
 ```text
-microservice_project/
-├── SellingBuddy/                 # .NET solution
-│   ├── src/ApiGateways/          # Ocelot gateway
-│   ├── src/BuildingBlocks/       # shared security, errors, telemetry and event bus
-│   ├── src/Services/             # Identity, Catalog, Basket, Order, Payment, Notification
-│   └── tests/                    # backend tests
-├── velora/                       # pnpm workspace
-│   ├── apps/storefront/          # customer application
-│   ├── apps/admin/               # back office
-│   └── packages/shared/          # API client, schemas, types, i18n and utilities
-├── deploy/                       # Helm chart and local Kubernetes infrastructure
-├── docs/                         # operations, verification and readiness documents
-├── scripts/                      # start, build, deploy and verification helpers
-├── tools/Velora.AzureObserver/   # Azure Service Bus observation helper
-├── docker-compose.infrastructure.yml
-├── docker-compose.prod.yml
-├── docker-compose.ci.yml
-└── SellingBuddy.sln
+SellingBuddy/
+  src/ApiGateways/         Ocelot gateway
+  src/BuildingBlocks/      security, errors, telemetry and the event bus
+  src/Services/            Identity, Catalog, Basket, Order, Payment, Notification
+  tests/                   backend tests
+velora/
+  apps/storefront/         customer app
+  apps/admin/              back office
+  packages/shared/         API client, schemas, translations, design tokens
+deploy/                    Helm chart and local Kubernetes infrastructure
+scripts/                   start, build, deploy and verification scripts
+docs/                      setup guides, test results and readiness status
+tools/                     Azure Service Bus observer
 ```
 
-Each service and frontend owns its Dockerfile. All images use the repository root
-as build context so shared projects and workspace packages remain available.
+The backend lives under `SellingBuddy`, the name the solution started with.
 
-## Troubleshooting
+## Known limitations
 
-### `VELORA_SQL_PASSWORD tanimli degil`
+- **No real payments.** A provider integration, signed webhooks, refunds and reconciliation are still to be built.
+- **No e-mail or SMS.** Notification handles the events but only writes to the log.
+- **Basket has no outbox.** It publishes directly and waits for the broker. A crash at the wrong moment is safe to retry but not recovered automatically.
+- **A slow broker can dead-letter a payment message.** Payment publishes its result directly. If RabbitMQ does not confirm within 10 seconds, the message it was handling goes to the dead-letter queue without another attempt. There is no replay tool yet.
+- **Catalog runs as one replica** because uploaded images are on a local volume. Object storage comes first.
+- **Tokens are in `localStorage`,** which is exposed if the site ever has an XSS hole. Http-only cookies are planned.
+- **Not built yet:** password reset, two-factor sign-in, a full audit log, and tested backup and restore.
 
-Load `.env` into the current shell, including the leading dot:
-
-```powershell
-. .\scripts\load-env.ps1
-```
-
-### RabbitMQ rejects the configured credentials
-
-RabbitMQ applies `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` only when
-its data volume is first created. If credentials changed after initial startup,
-either restore the original values or recreate the development volume. The
-following command deletes local broker, Redis and SQL data:
-
-```powershell
-docker compose -f docker-compose.infrastructure.yml down -v
-```
-
-### Gateway returns `502` or `ServicesAreEmptyError`
-
-Open http://localhost:8500 and confirm Identity, Catalog, Basket and Order have
-passing health checks. During SDK development, start the gateway last and make
-sure Consul can reach the host address used by each registration.
-
-### Orders stay `Submitted`
-
-Confirm Payment is running and `PaymentService.OrderStarted` has a live consumer
-in RabbitMQ. For a local full-Compose checkout, both `PAYMENT_MODE=Sandbox` and
-`PAYMENT_ALLOW_SANDBOX=true` must be set explicitly.
-
-### Product images return 404
-
-`MEDIA_PUBLIC_URL` must be a bare origin such as `http://localhost:5000`, not
-`http://localhost:5000/media`. For an older `catalog-media` volume, preserve
-operator uploads and copy only missing curated assets from a current Catalog
-image; do not delete the volume blindly.
+The complete list, with status and evidence for each item, is in the [production readiness document](docs/URETIME-HAZIRLIK-DURUMU.md).
 
 ## Documentation
 
-| Document | Purpose |
+The guides are in Turkish.
+
+| Document | Contents |
 |---|---|
-| [Local setup](docs/LOKAL-CALISTIRMA.md) | Step-by-step SDK, Compose and Kubernetes startup |
-| [Command reference](docs/CALISTIRMA-KOMUTLARI.md) | Short copy/paste command list |
-| [Kubernetes guide](deploy/README.md) | Helm structure, local cluster and operations |
-| [Live test results](docs/CANLI-TEST-SONUCLARI-2026-11-24.md) | Latest recorded runtime evidence |
-| [Production readiness](docs/URETIME-HAZIRLIK-DURUMU.md) | P0/P1/P2 gaps and evidence |
+| [Local setup](docs/LOKAL-CALISTIRMA.md) | Step by step for hot reload, Compose and Kubernetes |
+| [Command list](docs/CALISTIRMA-KOMUTLARI.md) | The same, as commands to copy |
+| [Kubernetes guide](deploy/README.md) | Chart structure, environments and daily operations |
+| [Live test results](docs/CANLI-TEST-SONUCLARI-2026-11-24.md) | What was tested, with numbers |
+| [Production readiness](docs/URETIME-HAZIRLIK-DURUMU.md) | What is done, partial or open |
+
+---
+
+<div align="center">
+
+<sub>Built by <a href="https://github.com/uhutsancar">Uhut Sancar</a>. Velora is a fictional brand.</sub>
+
+</div>
