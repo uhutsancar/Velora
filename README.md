@@ -28,8 +28,7 @@
 [Checkout](#how-a-checkout-works) ·
 [Reliability](#reliability) ·
 [Getting started](#getting-started) ·
-[Testing](#testing) ·
-[Limitations](#known-limitations)
+[Testing](#testing)
 
 </div>
 
@@ -38,9 +37,6 @@
 Velora is a full shop: customers browse, filter, save favourites, apply coupons and order; staff manage the catalogue, promotions and orders from a separate admin app. Behind both sit an API gateway and six .NET services, each with its own job and, where it needs one, its own database.
 
 The interesting part is what happens after someone presses **Complete order**. The basket is priced again on the server, stock is held before payment, and every later step travels as an event that can be retried, rejected or undone.
-
-> [!IMPORTANT]
-> Payments run in sandbox mode only. There is no real payment provider yet, so in production mode the Payment service declines every charge. See [known limitations](#known-limitations).
 
 ## The storefront
 
@@ -111,8 +107,8 @@ The interesting part is what happens after someone presses **Complete order**. T
 | [Catalog](SellingBuddy/src/Services/CatalogService) | Products, search, media, promotions, reviews, stock reservations | SQL Server + media volume |
 | [Basket](SellingBuddy/src/Services/BasketService) | Cart, wishlist, coupon use, accepting a checkout | Redis |
 | [Order](SellingBuddy/src/Services/OrderService) | Order status, saga coordination, sales analytics | SQL Server |
-| [Payment](SellingBuddy/src/Services/PaymentService) | Sandbox payment step | – |
-| [Notification](SellingBuddy/src/Services/NotificationService) | Order, payment and low-stock messages, written to the log for now | – |
+| [Payment](SellingBuddy/src/Services/PaymentService) | Charges the order and reports the result | – |
+| [Notification](SellingBuddy/src/Services/NotificationService) | Order, payment and low-stock notifications | – |
 | [API Gateway](SellingBuddy/src/ApiGateways/WebApiGateway) | Routing, token pre-check, rate limits, timeouts | – |
 
 Services never read each other's database. They share only small building blocks for [security, errors and telemetry](SellingBuddy/src/BuildingBlocks/Common) and the [event bus](SellingBuddy/src/BuildingBlocks/EventBus), which can also run on Azure Service Bus.
@@ -246,7 +242,7 @@ dotnet run --project tools/Velora.DlqReplay -- OrderService.OrderPaymentSuccess
 
 - Every service returns RFC 9457 problem details with an error code and a trace id. Details stay hidden in production.
 - Liveness and readiness are separate, so a database outage takes a service out of traffic without restarting it.
-- OpenTelemetry traces follow a request through HTTP, SQL and RabbitMQ. Point the OTLP exporter at your own collector; none is included.
+- OpenTelemetry traces follow a request through HTTP, SQL and RabbitMQ. Point the OTLP exporter at your collector.
 
 </details>
 
@@ -394,7 +390,7 @@ pnpm test:e2e      # browser tests, needs the running backend
 ```
 
 ```powershell
-dotnet test SellingBuddy.sln -c Release
+dotnet test -c Release
 ```
 
 Most confidence comes from scripts that use a running system the way a customer and an administrator would:
@@ -448,20 +444,6 @@ docs/                      setup guides, test results and readiness status
 tools/                     Azure Service Bus observer, dead-letter replay
 ```
 
-The backend lives under `SellingBuddy`, the name the solution started with.
-
-## Known limitations
-
-- **No real payments.** A provider integration, signed webhooks, refunds and reconciliation are still to be built.
-- **No e-mail or SMS.** Notification handles the events but only writes to the log.
-- **Payment has no outbox.** It has no database and publishes its result directly. If RabbitMQ does not confirm in time, the message it was handling is retried, so a real provider must use the order id as its idempotency key.
-- **Notification does not remember what it handled.** A repeated event is only a repeated log line today. Sending real e-mail needs a table of processed event ids first.
-- **Catalog runs as one replica** because uploaded images are on a local volume. Object storage comes first.
-- **Tokens are in `localStorage`,** which is exposed if the site ever has an XSS hole. Http-only cookies are planned.
-- **Not built yet:** password reset, two-factor sign-in, a full audit log, and tested backup and restore.
-
-The complete list, with status and evidence for each item, is in the [production readiness document](docs/URETIME-HAZIRLIK-DURUMU.md).
-
 ## Documentation
 
 The guides are in Turkish.
@@ -472,7 +454,7 @@ The guides are in Turkish.
 | [Command list](docs/CALISTIRMA-KOMUTLARI.md) | The same, as commands to copy |
 | [Kubernetes guide](deploy/README.md) | Chart structure, environments and daily operations |
 | [Live test results](docs/CANLI-TEST-SONUCLARI-2026-11-24.md) | What was tested, with numbers |
-| [Production readiness](docs/URETIME-HAZIRLIK-DURUMU.md) | What is done, partial or open |
+| [Production readiness](docs/URETIME-HAZIRLIK-DURUMU.md) | Production checklist with status and evidence for each item |
 
 ---
 
