@@ -38,7 +38,7 @@ if ATTEMPTS < 2 or CAPACITY < 1 or CAPACITY >= ATTEMPTS:
 
 EXPECTED_DELTAS = {
     "BasketService.OrderCreated": ATTEMPTS,
-    "CatalogService.OrderCreated": ATTEMPTS,
+    "CatalogService.OrderAwaitingValidation": ATTEMPTS,
     "OrderService.OrderCreated": ATTEMPTS,
     "OrderService.StockReservationConfirmed": CAPACITY,
     "OrderService.StockReservationRejected": ATTEMPTS - CAPACITY,
@@ -295,7 +295,7 @@ check("fazla talep stoktan reddedildi", len(cancelled) + len(sync_rejected) == A
 accepted_count = ATTEMPTS - len(errors)
 EXPECTED_DELTAS.update({
     "BasketService.OrderCreated": accepted_count,
-    "CatalogService.OrderCreated": accepted_count,
+    "CatalogService.OrderAwaitingValidation": accepted_count,
     "OrderService.OrderCreated": accepted_count,
     "OrderService.StockReservationConfirmed": len(paid),
     "OrderService.StockReservationRejected": len(cancelled),

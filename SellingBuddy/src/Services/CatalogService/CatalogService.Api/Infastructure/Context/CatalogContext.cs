@@ -1,8 +1,10 @@
 using CatalogService.Api.Core.Domain;
 using CatalogService.Api.Infrastructure.EntityConfigurations;
+using CatalogService.Api.IntegrationEvents.Events;
 using Microsoft.EntityFrameworkCore;
 using EventBus.Base.Events;
 using Newtonsoft.Json;
+using Velora.Shared.Middleware;
 
 namespace CatalogService.Api.Infrastructure.Context
 {
@@ -47,6 +49,34 @@ namespace CatalogService.Api.Infrastructure.Context
                     ?? throw new InvalidOperationException("Integration event type has no assembly-qualified name."),
                 Payload = JsonConvert.SerializeObject(integrationEvent)
             });
+        }
+
+        /// <summary>
+        /// Announces a new stock level. Every stock write goes through here so the version in
+        /// the event and the one in the row always move together.
+        /// </summary>
+        public void EnqueueStockChange(CatalogItem product, int oldStock)
+        {
+            if (oldStock == product.TotalStock) return;
+
+            product.StockVersion++;
+            Enqueue(new ProductStockChangedIntegrationEvent(
+                product.Id, product.TotalStock, oldStock, product.StockVersion));
+        }
+
+        public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ApiException(
+                    "The product changed in another request. Refresh and retry.",
+                    409,
+                    "product_version_conflict");
+            }
         }
 
         protected override void OnModelCreating(ModelBuilder builder)

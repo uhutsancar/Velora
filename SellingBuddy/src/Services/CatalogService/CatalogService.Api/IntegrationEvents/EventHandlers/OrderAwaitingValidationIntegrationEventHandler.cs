@@ -9,27 +9,27 @@ namespace CatalogService.Api.IntegrationEvents.EventHandlers;
 
 /// <summary>
 /// Atomically reserves every line before OrderService is allowed to start payment.
-/// The order id is the checkout id, making redelivery naturally idempotent.
+/// Reservations are keyed by order id, making redelivery naturally idempotent.
 /// </summary>
-public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandler<OrderCreatedIntegrationEvent>
+public sealed class OrderAwaitingValidationIntegrationEventHandler : IIntegrationEventHandler<OrderAwaitingValidationIntegrationEvent>
 {
     private readonly CatalogContext db;
-    private readonly ILogger<OrderCreatedIntegrationEventHandler> logger;
+    private readonly ILogger<OrderAwaitingValidationIntegrationEventHandler> logger;
 
-    public OrderCreatedIntegrationEventHandler(
+    public OrderAwaitingValidationIntegrationEventHandler(
         CatalogContext db,
-        ILogger<OrderCreatedIntegrationEventHandler> logger)
+        ILogger<OrderAwaitingValidationIntegrationEventHandler> logger)
     {
         this.db = db;
         this.logger = logger;
     }
 
-    public async Task Handle(OrderCreatedIntegrationEvent @event)
+    public async Task Handle(OrderAwaitingValidationIntegrationEvent @event)
     {
-        var orderId = @event.CheckoutId == Guid.Empty ? @event.Id : @event.CheckoutId;
-        if (@event.Basket?.Items is not { Count: > 0 } sourceLines)
+        var orderId = @event.OrderId;
+        if (@event.Items is not { Count: > 0 } sourceLines)
         {
-            db.Enqueue(new StockReservationRejectedIntegrationEvent(orderId, "The basket is empty."));
+            db.Enqueue(new StockReservationRejectedIntegrationEvent(orderId, "The order has no items."));
             await db.SaveChangesAsync();
             return;
         }
@@ -38,16 +38,18 @@ public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandl
         // but may have lost the confirmation publish/ACK. Re-publish only the result.
         var priorReservations = await db.StockReservations.AsNoTracking()
             .Where(item => item.OrderId == orderId)
-            .Select(item => item.Status)
+            .Select(item => new { item.Status, item.ExpiresAtUtc })
             .ToListAsync();
 
         if (priorReservations.Count > 0)
         {
-            var stillValid = priorReservations.All(status =>
-                status == StockReservationStatus.Reserved || status == StockReservationStatus.Consumed);
+            var stillValid = priorReservations.All(item =>
+                item.Status == StockReservationStatus.Reserved || item.Status == StockReservationStatus.Consumed);
 
             if (stillValid)
-                db.Enqueue(new StockReservationConfirmedIntegrationEvent(orderId));
+                db.Enqueue(new StockReservationConfirmedIntegrationEvent(
+                    orderId,
+                    new DateTimeOffset(priorReservations.Min(item => item.ExpiresAtUtc), TimeSpan.Zero)));
             else
                 db.Enqueue(new StockReservationRejectedIntegrationEvent(orderId, "The stock reservation is no longer active."));
 
@@ -76,6 +78,8 @@ public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandl
             .Where(product => productIds.Contains(product.Id))
             .ToDictionaryAsync(product => product.Id);
 
+        // One deadline for the whole order, so its lines can never expire separately.
+        var expiresAtUtc = DateTime.UtcNow.Add(StockReservation.HoldDuration);
         string? rejection = null;
         var stockChanges = new List<(int ProductId, int OldStock)>();
 
@@ -124,7 +128,8 @@ public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandl
                     SourceEventId = @event.Id,
                     ProductId = line.ProductId,
                     VariantId = line.VariantId,
-                    Quantity = line.Quantity
+                    Quantity = line.Quantity,
+                    ExpiresAtUtc = expiresAtUtc
                 });
             }
 
@@ -134,9 +139,9 @@ public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandl
             product.UpdatedAtUtc = DateTime.UtcNow;
         }
 
-        if (rejection is null && !string.IsNullOrWhiteSpace(@event.Basket.CouponCode))
+        if (rejection is null && !string.IsNullOrWhiteSpace(@event.CouponCode))
         {
-            var code = @event.Basket.CouponCode.Trim().ToUpperInvariant();
+            var code = @event.CouponCode.Trim().ToUpperInvariant();
             var coupon = await db.Coupons.SingleOrDefaultAsync(candidate => candidate.Code == code);
             var userUsage = await db.CouponRedemptions.CountAsync(item =>
                 item.UserId == @event.UserId &&
@@ -170,11 +175,8 @@ public sealed class OrderCreatedIntegrationEventHandler : IIntegrationEventHandl
         }
 
         foreach (var change in stockChanges)
-        {
-            var product = products[change.ProductId];
-            db.Enqueue(new ProductStockChangedIntegrationEvent(product.Id, product.TotalStock, change.OldStock));
-        }
-        db.Enqueue(new StockReservationConfirmedIntegrationEvent(orderId));
+            db.EnqueueStockChange(products[change.ProductId], change.OldStock);
+        db.Enqueue(new StockReservationConfirmedIntegrationEvent(orderId, expiresAtUtc));
 
         await db.SaveChangesAsync();
         await transaction.CommitAsync();

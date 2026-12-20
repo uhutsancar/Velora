@@ -20,8 +20,11 @@ What it does
     4. Waits for the saga to settle, then asserts each hop's queue counter moved:
 
            BasketService.OrderCreated              cart emptied
-           CatalogService.OrderCreated             stock reserved
            OrderService.OrderCreated               order aggregate created
+             -> OrderAwaitingValidation
+           CatalogService.OrderAwaitingValidation  stock reserved
+             -> StockReservationConfirmed
+           OrderService.StockReservationConfirmed  order may be charged
              -> OrderStarted
            PaymentService.OrderStarted             payment attempted
              -> OrderPaymentSuccess
@@ -68,7 +71,7 @@ ADMIN_PASSWORD = os.environ["VELORA_ADMIN_PASSWORD"]
 # queue name -> routing key it must be bound to
 EXPECTED_QUEUES = {
     "BasketService.OrderCreated": "OrderCreated",
-    "CatalogService.OrderCreated": "OrderCreated",
+    "CatalogService.OrderAwaitingValidation": "OrderAwaitingValidation",
     "OrderService.OrderCreated": "OrderCreated",
     "OrderService.StockReservationConfirmed": "StockReservationConfirmed",
     "OrderService.StockReservationRejected": "StockReservationRejected",
@@ -82,13 +85,15 @@ EXPECTED_QUEUES = {
     "CatalogService.OrderPaid": "OrderPaid",
     "CatalogService.OrderPaymentFailed": "OrderPaymentFailed",
     "NotificationService.ProductStockChanged": "ProductStockChanged",
+    "NotificationService.ProductPriceChanged": "ProductPriceChanged",
+    "NotificationService.StockSettlementFailed": "StockSettlementFailed",
 }
 
 # The saga hops, in the order the messages have to travel.
 SAGA_HOPS = [
     ("1. sepet bosaltma", "BasketService.OrderCreated"),
-    ("1. stok rezervasyonu", "CatalogService.OrderCreated"),
     ("1. siparis olusturma", "OrderService.OrderCreated"),
+    ("1. stok rezervasyonu", "CatalogService.OrderAwaitingValidation"),
     ("1. stok onayi -> siparis", "OrderService.StockReservationConfirmed"),
     ("2. odeme talebi", "PaymentService.OrderStarted"),
     ("3. odeme sonucu -> siparis", "OrderService.OrderPaymentSuccess"),
@@ -193,7 +198,7 @@ bound = {(b["destination"], b["routing_key"]) for b in bindings
 stats = queue_stats()
 
 missing_queue = [q for q in EXPECTED_QUEUES if q not in stats]
-check("15 abone kuyrugunun tamami mevcut", not missing_queue,
+check("%d abone kuyrugunun tamami mevcut" % len(EXPECTED_QUEUES), not missing_queue,
       "(eksik: %s)" % missing_queue if missing_queue else "")
 
 wrong_binding = [q for q, key in EXPECTED_QUEUES.items() if (q, key) not in bound]
@@ -202,11 +207,19 @@ check("her kuyruk dogru routing key'e bagli", not wrong_binding,
 
 silent = [q for q in EXPECTED_QUEUES if stats.get(q, {}).get("consumers", 0) < 1]
 check("her kuyrugun canli dinleyicisi var", not silent,
-      "(dinleyicisiz: %s)" % silent if silent else "(15/15)")
+      "(dinleyicisiz: %s)" % silent if silent else "(%d/%d)" % (len(EXPECTED_QUEUES), len(EXPECTED_QUEUES)))
 
 dlq_names = [q for q in stats if q.endswith(".dlx")]
 check("her abone kuyrugunun dlx esi var", len(dlq_names) >= len(EXPECTED_QUEUES),
       "(%s dlx kuyrugu)" % len(dlq_names))
+
+missing_retry = [q for q in EXPECTED_QUEUES if q + ".retry" not in stats]
+check("her abone kuyrugunun retry esi var", not missing_retry,
+      "(eksik: %s)" % missing_retry if missing_retry else "")
+
+# Dinleyicisi kalkmis ama hala bagli bir kuyruk sessizce sonsuza kadar dolar.
+check("emekli CatalogService.OrderCreated kuyrugu bagli degil",
+      ("CatalogService.OrderCreated", "OrderCreated") not in bound)
 
 def wait_until_idle(attempts=30, delay=2):
     """

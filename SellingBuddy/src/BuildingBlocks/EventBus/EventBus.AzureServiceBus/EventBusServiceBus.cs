@@ -105,6 +105,29 @@ namespace EventBus.AzureServiceBus
 
 
 
+        /// <summary>
+        /// Removes the routing rule of a subscription this service no longer handles.
+        /// Messages already in it are kept.
+        /// </summary>
+        public override void RetireSubscription(string eventName)
+        {
+            eventName = ProcessEventName(eventName);
+
+            try
+            {
+                managementClient
+                    .DeleteRuleAsync(EventBusConfig.DefaultTopicName, GetSubName(eventName), eventName)
+                    .GetAwaiter()
+                    .GetResult();
+
+                logger.LogInformation("Retired subscription {SubscriptionName}.", GetSubName(eventName));
+            }
+            catch (MessagingEntityNotFoundException)
+            {
+                // Never existed here, or already retired by an earlier start.
+            }
+        }
+
         private void RegisterSubscriptionClientMessageHandler(ISubscriptionClient subscriptionClient)
         {
             subscriptionClient.RegisterMessageHandler(

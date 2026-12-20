@@ -101,5 +101,7 @@ namespace EventBus.Base.Events
         public abstract void UnSubscribe<T, TH>()
             where T : IntegrationEvent
             where TH : IIntegrationEventHandler<T>;
+
+        public abstract void RetireSubscription(string eventName);
     }
 }

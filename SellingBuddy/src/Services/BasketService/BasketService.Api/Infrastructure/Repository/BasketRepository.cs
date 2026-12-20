@@ -1,5 +1,6 @@
 using BasketService.Api.Core.Application.Repository;
 using BasketService.Api.Core.Domain.Models;
+using BasketService.Api.IntegrationEvents.Events;
 using Newtonsoft.Json;
 using StackExchange.Redis;
 using Velora.Shared.Middleware;
@@ -12,6 +13,11 @@ namespace BasketService.Api.Infrastructure.Repository
         private const string WishlistKeyPrefix = "wishlist:";
         private const string CheckoutKeyPrefix = "checkout:";
         private const string CheckoutLockKeyPrefix = "checkout-lock:";
+        private const string CheckoutClearedKeyPrefix = "checkout-cleared:";
+        private const string CheckoutLeaseKeyPrefix = "checkout-outbox-lease:";
+
+        /// <summary>Hash of checkout id to event payload; an entry exists until the broker has the event.</summary>
+        private const string CheckoutOutboxKey = "checkout-outbox";
 
         /// <summary>Abandoned baskets expire instead of growing forever.</summary>
         private static readonly TimeSpan BasketTtl = TimeSpan.FromDays(30);
@@ -23,6 +29,12 @@ namespace BasketService.Api.Infrastructure.Repository
         private static readonly TimeSpan CheckoutIdempotencyTtl = TimeSpan.FromDays(365);
 
         private static readonly TimeSpan CheckoutLockTtl = TimeSpan.FromMinutes(2);
+
+        /// <summary>Longer than any plausible redelivery, replay from the dead-letter queue included.</summary>
+        private static readonly TimeSpan CheckoutClearedTtl = TimeSpan.FromDays(30);
+
+        /// <summary>If the publishing replica dies, another one takes over after this long.</summary>
+        private static readonly TimeSpan CheckoutLeaseTtl = TimeSpan.FromMinutes(1);
 
         private readonly ILogger<RedisBasketRepository> logger;
         private readonly IDatabase database;
@@ -87,6 +99,21 @@ namespace BasketService.Api.Infrastructure.Repository
         public Task<bool> DeleteBasketAsync(string customerId) =>
             database.KeyDeleteAsync(BasketKey(customerId));
 
+        public Task ClearCheckedOutBasketAsync(string customerId, Guid checkoutId)
+        {
+            const string clearOnceScript = """
+                if redis.call('set', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then
+                    return redis.call('del', KEYS[2])
+                end
+                return 0
+                """;
+
+            return database.ScriptEvaluateAsync(
+                clearOnceScript,
+                new RedisKey[] { CheckoutClearedKeyPrefix + checkoutId, BasketKey(customerId) },
+                new RedisValue[] { (long)CheckoutClearedTtl.TotalSeconds });
+        }
+
         public async Task<CustomerWishlist> GetWishlistAsync(string customerId)
         {
             var data = await database.StringGetAsync(WishlistKey(customerId));
@@ -108,13 +135,60 @@ namespace BasketService.Api.Infrastructure.Repository
             return wishlist;
         }
 
-        public Task<bool> TryRegisterCheckoutAsync(string customerId, string requestId, string requestHash) =>
-            // SET NX: succeeds only the first time this request id is seen.
-            database.StringSetAsync(
-                CheckoutKey(customerId, requestId),
-                requestHash,
-                CheckoutIdempotencyTtl,
-                When.NotExists);
+        public async Task<bool> TryAcceptCheckoutAsync(
+            string customerId,
+            string requestId,
+            string requestHash,
+            OrderCreatedIntegrationEvent message)
+        {
+            // SET NX succeeds only the first time this request id is seen. Both writes are in
+            // one script, so an accepted checkout always has its event waiting.
+            const string acceptScript = """
+                if redis.call('set', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
+                    redis.call('hset', KEYS[2], ARGV[3], ARGV[4])
+                    return 1
+                end
+                return 0
+                """;
+
+            var result = (long)await database.ScriptEvaluateAsync(
+                acceptScript,
+                new RedisKey[] { CheckoutKey(customerId, requestId), CheckoutOutboxKey },
+                new RedisValue[]
+                {
+                    requestHash,
+                    (long)CheckoutIdempotencyTtl.TotalSeconds,
+                    message.CheckoutId.ToString(),
+                    JsonConvert.SerializeObject(message)
+                });
+
+            return result == 1;
+        }
+
+        public async Task<IReadOnlyList<OrderCreatedIntegrationEvent>> LeasePendingCheckoutsAsync()
+        {
+            var leased = new List<OrderCreatedIntegrationEvent>();
+
+            foreach (var entry in await database.HashGetAllAsync(CheckoutOutboxKey))
+            {
+                if (!await database.StringSetAsync(CheckoutLeaseKeyPrefix + entry.Name, "1", CheckoutLeaseTtl, When.NotExists))
+                    continue;
+
+                leased.Add(JsonConvert.DeserializeObject<OrderCreatedIntegrationEvent>(entry.Value!)
+                    ?? throw new InvalidOperationException($"Outbox entry {entry.Name} could not be deserialized."));
+            }
+
+            return leased;
+        }
+
+        public async Task CompletePendingCheckoutAsync(Guid checkoutId)
+        {
+            await database.HashDeleteAsync(CheckoutOutboxKey, checkoutId.ToString());
+            await ReleasePendingCheckoutAsync(checkoutId);
+        }
+
+        public Task ReleasePendingCheckoutAsync(Guid checkoutId) =>
+            database.KeyDeleteAsync(CheckoutLeaseKeyPrefix + checkoutId);
 
         public async Task<string?> GetCheckoutHashAsync(string customerId, string requestId)
         {

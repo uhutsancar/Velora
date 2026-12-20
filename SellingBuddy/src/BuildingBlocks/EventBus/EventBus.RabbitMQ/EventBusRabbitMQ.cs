@@ -1,5 +1,7 @@
 using EventBus.Base;
 using EventBus.Base.Events;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using Polly;
 using RabbitMQ.Client;
@@ -7,6 +9,7 @@ using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System;
 using System.Net.Sockets;
 using System.Text;
@@ -15,8 +18,7 @@ namespace EventBus.RabbitMQ
 {
     public class EventBusRabbitMQ : BaseEventBus
     {
-        private const string DeadLetterExchangeSuffix = ".dlx";
-
+        private readonly ILogger<EventBusRabbitMQ> logger;
         private readonly RabbitMQPersistentConnection persistentConnection;
         private readonly IConnectionFactory connectionFactory;
 
@@ -29,6 +31,7 @@ namespace EventBus.RabbitMQ
 
         public EventBusRabbitMQ(EventBusConfig config, IServiceProvider serviceProvider) : base(config, serviceProvider)
         {
+            logger = serviceProvider.GetRequiredService<ILogger<EventBusRabbitMQ>>();
             connectionFactory = config.Connection as IConnectionFactory ?? new ConnectionFactory();
 
             persistentConnection = new RabbitMQPersistentConnection(connectionFactory, config.ConnectionRetryCount);
@@ -39,7 +42,7 @@ namespace EventBus.RabbitMQ
         }
 
         private string DeadLetterExchangeName =>
-            $"{EventBusConfig.DefaultTopicName}.{EventBusConfig.SubscriberClientAppName}{DeadLetterExchangeSuffix}";
+            $"{EventBusConfig.DefaultTopicName}.{EventBusConfig.SubscriberClientAppName}{RabbitMQTopology.DeadLetterSuffix}";
 
         private IModel CreateChannel()
         {
@@ -103,40 +106,55 @@ namespace EventBus.RabbitMQ
             var message = JsonConvert.SerializeObject(@event);
             var body = Encoding.UTF8.GetBytes(message);
 
-            policy.Execute(() =>
-            {
-                lock (publishLock)
+            policy.Execute(() => PublishConfirmed(
+                exchange: EventBusConfig.DefaultTopicName,
+                routingKey: eventName,
+                body: body,
+                createProperties: channel =>
                 {
-                    // Publisher-confirm state is channel-local. Keeping this channel across
-                    // automatic connection recovery can leave a waiter attached to the old
-                    // delivery sequence and stall a consumer that publishes its result.
-                    // A short-lived channel gives every attempt a fresh confirm sequence.
-                    using var channel = CreatePublisherChannel();
-
                     var properties = channel.CreateBasicProperties();
                     properties.DeliveryMode = 2; // persistent
                     properties.MessageId = @event.Id.ToString();
                     properties.ContentType = "application/json";
                     properties.Headers = new Dictionary<string, object>();
                     if (Activity.Current?.Id is { } traceParent)
-                        properties.Headers["traceparent"] = Encoding.UTF8.GetBytes(traceParent);
+                        properties.Headers[RabbitMQTopology.TraceParentHeader] = Encoding.UTF8.GetBytes(traceParent);
 
-                    returnedMessages.TryRemove(properties.MessageId, out _);
-                    channel.BasicPublish(
-                        exchange: EventBusConfig.DefaultTopicName,
-                        routingKey: eventName,
-                        mandatory: true,
-                        basicProperties: properties,
-                        body: body);
+                    return properties;
+                }));
+        }
 
-                    channel.WaitForConfirmsOrDie(
-                        TimeSpan.FromSeconds(EventBusConfig.PublisherConfirmTimeoutSeconds));
+        /// <summary>Publishes one message and returns only after the broker has taken it.</summary>
+        private void PublishConfirmed(
+            string exchange,
+            string routingKey,
+            ReadOnlyMemory<byte> body,
+            Func<IModel, IBasicProperties> createProperties)
+        {
+            lock (publishLock)
+            {
+                // Publisher-confirm state is channel-local. Keeping this channel across
+                // automatic connection recovery can leave a waiter attached to the old
+                // delivery sequence and stall a consumer that publishes its result.
+                // A short-lived channel gives every attempt a fresh confirm sequence.
+                using var channel = CreatePublisherChannel();
 
-                    if (returnedMessages.TryRemove(properties.MessageId, out var returnReason))
-                        throw new InvalidOperationException(
-                            $"RabbitMQ returned unroutable event '{eventName}' ({returnReason}).");
-                }
-            });
+                var properties = createProperties(channel);
+
+                returnedMessages.TryRemove(properties.MessageId, out _);
+                channel.BasicPublish(
+                    exchange: exchange,
+                    routingKey: routingKey,
+                    mandatory: true,
+                    basicProperties: properties,
+                    body: body);
+
+                channel.WaitForConfirmsOrDie(
+                    TimeSpan.FromSeconds(EventBusConfig.PublisherConfirmTimeoutSeconds));
+
+                if (returnedMessages.TryRemove(properties.MessageId, out var returnReason))
+                    throw new UnroutableEventException(routingKey, returnReason);
+            }
         }
 
         public override void Subscribe<T, TH>()
@@ -171,7 +189,35 @@ namespace EventBus.RabbitMQ
         }
 
         /// <summary>
-        /// Declares the subscriber queue with a dead-letter policy.
+        /// Unbinds a queue this service no longer consumes. Queues are durable, so one left
+        /// bound after its handler is removed would keep filling up with nobody reading it.
+        /// Messages already in it are kept for an operator to inspect.
+        /// </summary>
+        public override void RetireSubscription(string eventName)
+        {
+            eventName = ProcessEventName(eventName);
+            var queueName = GetSubName(eventName);
+
+            using var channel = CreateChannel();
+
+            try
+            {
+                var queue = channel.QueueDeclarePassive(queueName);
+                channel.QueueUnbind(queueName, EventBusConfig.DefaultTopicName, eventName);
+
+                if (queue.MessageCount > 0)
+                    logger.LogWarning(
+                        "Retired queue {QueueName} still holds {MessageCount} unprocessed messages.",
+                        queueName, queue.MessageCount);
+            }
+            catch (OperationInterruptedException ex) when (ex.ShutdownReason?.ReplyCode == 404)
+            {
+                // A fresh broker never had this queue.
+            }
+        }
+
+        /// <summary>
+        /// Declares the subscriber queue with its retry queue and dead-letter policy.
         ///
         /// RabbitMQ rejects a re-declare whose arguments differ from the existing
         /// queue (406 PRECONDITION_FAILED), which is exactly what happens on an
@@ -181,7 +227,7 @@ namespace EventBus.RabbitMQ
         /// </summary>
         private void DeclareSubscriberQueue(string queueName, string eventName)
         {
-            var deadLetterQueueName = queueName + DeadLetterExchangeSuffix;
+            var deadLetterQueueName = RabbitMQTopology.DeadLetterQueue(queueName);
 
             try
             {
@@ -196,6 +242,20 @@ namespace EventBus.RabbitMQ
                     queue: deadLetterQueueName,
                     exchange: DeadLetterExchangeName,
                     routingKey: eventName);
+
+                // Nothing consumes this queue. Messages expire out of it straight back into
+                // the subscriber queue. The delay is set per message rather than as a queue
+                // argument, so changing it never clashes with an existing declaration.
+                consumerChannel.QueueDeclare(
+                    queue: RabbitMQTopology.RetryQueue(queueName),
+                    durable: true,
+                    exclusive: false,
+                    autoDelete: false,
+                    arguments: new Dictionary<string, object>
+                    {
+                        ["x-dead-letter-exchange"] = string.Empty,
+                        ["x-dead-letter-routing-key"] = queueName
+                    });
 
                 consumerChannel.QueueDeclare(
                     queue: queueName,
@@ -220,22 +280,25 @@ namespace EventBus.RabbitMQ
         {
             if (consumerChannel == null) return;
 
+            var queueName = GetSubName(eventName);
             var consumer = new EventingBasicConsumer(consumerChannel);
-            consumer.Received += Consumer_Received;
+
+            // The event name comes from the subscription, not from the routing key: a message
+            // coming back from the retry queue is routed by queue name.
+            consumer.Received += (_, eventArgs) => Consumer_Received(eventName, queueName, eventArgs);
 
             consumerChannel.BasicConsume(
-                queue: GetSubName(eventName),
+                queue: queueName,
                 autoAck: false,
                 consumer: consumer);
         }
 
-        private void Consumer_Received(object? sender, BasicDeliverEventArgs eventArgs)
+        private void Consumer_Received(string eventName, string queueName, BasicDeliverEventArgs eventArgs)
         {
-            var eventName = ProcessEventName(eventArgs.RoutingKey);
             var message = Encoding.UTF8.GetString(eventArgs.Body.Span);
 
             var parentContext = default(ActivityContext);
-            if (eventArgs.BasicProperties.Headers?.TryGetValue("traceparent", out var rawTraceParent) == true &&
+            if (eventArgs.BasicProperties.Headers?.TryGetValue(RabbitMQTopology.TraceParentHeader, out var rawTraceParent) == true &&
                 rawTraceParent is byte[] traceParentBytes)
             {
                 ActivityContext.TryParse(Encoding.UTF8.GetString(traceParentBytes), null, out parentContext);
@@ -253,15 +316,68 @@ namespace EventBus.RabbitMQ
                 // The RabbitMQ dispatcher thread is synchronous; blocking here preserves
                 // ordering per consumer and guarantees ack/nack happens exactly once.
                 ProcessEvent(eventName, message).GetAwaiter().GetResult();
-                consumerChannel.BasicAck(eventArgs.DeliveryTag, multiple: false);
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[EventBus] Handling '{eventName}' failed, routed to dead-letter queue: {ex.Message}");
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
 
-                // requeue:false -> the broker routes the message to the configured dead-letter exchange.
-                consumerChannel.BasicNack(eventArgs.DeliveryTag, multiple: false, requeue: false);
+                if (TryScheduleRetry(eventName, queueName, eventArgs, ex))
+                    consumerChannel.BasicAck(eventArgs.DeliveryTag, multiple: false);
+                else
+                    // requeue:false -> the broker routes the message to the configured dead-letter exchange.
+                    consumerChannel.BasicNack(eventArgs.DeliveryTag, multiple: false, requeue: false);
+
+                return;
             }
+
+            consumerChannel.BasicAck(eventArgs.DeliveryTag, multiple: false);
+        }
+
+        /// <summary>
+        /// Parks a failed message in the retry queue. Returns false when its attempts are
+        /// used up, or the retry queue did not take it, and it has to be dead-lettered.
+        /// </summary>
+        private bool TryScheduleRetry(string eventName, string queueName, BasicDeliverEventArgs eventArgs, Exception failure)
+        {
+            var messageId = eventArgs.BasicProperties.MessageId;
+            var attempt = RabbitMQTopology.ReadAttempt(eventArgs.BasicProperties) + 1;
+
+            if (attempt > EventBusConfig.MaxRetryAttempts)
+            {
+                logger.LogError(failure,
+                    "Handling {EventName} {MessageId} failed after {Retries} retries, moved to {DeadLetterQueue}.",
+                    eventName, messageId, EventBusConfig.MaxRetryAttempts, RabbitMQTopology.DeadLetterQueue(queueName));
+                return false;
+            }
+
+            var delay = TimeSpan.FromSeconds(EventBusConfig.RetryDelaySeconds);
+
+            try
+            {
+                PublishConfirmed(
+                    exchange: string.Empty,
+                    routingKey: RabbitMQTopology.RetryQueue(queueName),
+                    body: eventArgs.Body,
+                    createProperties: channel =>
+                    {
+                        var properties = RabbitMQTopology.CopyIdentity(channel, eventArgs.BasicProperties);
+                        properties.Expiration = ((long)delay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+                        properties.Headers[RabbitMQTopology.AttemptHeader] = attempt;
+                        return properties;
+                    });
+            }
+            catch (Exception retryFailure)
+            {
+                logger.LogError(new AggregateException(failure, retryFailure),
+                    "Handling {EventName} {MessageId} failed and the retry could not be scheduled, moved to {DeadLetterQueue}.",
+                    eventName, messageId, RabbitMQTopology.DeadLetterQueue(queueName));
+                return false;
+            }
+
+            logger.LogWarning(failure,
+                "Handling {EventName} {MessageId} failed, retry {Attempt}/{MaxAttempts} in {Delay}.",
+                eventName, messageId, attempt, EventBusConfig.MaxRetryAttempts, delay);
+            return true;
         }
 
         public override void Dispose()

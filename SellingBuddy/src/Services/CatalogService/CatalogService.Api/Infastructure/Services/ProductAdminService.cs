@@ -122,7 +122,7 @@ namespace CatalogService.Api.Infrastructure.Services
             await ReplaceVariants(product, request.Variants, ct);
 
             PublishPriceChange(product, oldPrice);
-            PublishStockChange(product, oldStock);
+            db.EnqueueStockChange(product, oldStock);
             await db.SaveChangesAsync(ct);
 
             return (await GetById(product.Id, ct))!;
@@ -167,7 +167,7 @@ namespace CatalogService.Api.Infrastructure.Services
                 if (variant is not null) variant.Stock = variantRequest.Stock;
             }
 
-            PublishStockChange(product, oldStock);
+            db.EnqueueStockChange(product, oldStock);
             await db.SaveChangesAsync(ct);
         }
 
@@ -457,13 +457,6 @@ namespace CatalogService.Api.Infrastructure.Services
 
             db.Enqueue(new ProductPriceChangedIntegrationEvent(product.Id, product.EffectivePrice, oldPrice));
             logger.LogInformation("Product {ProductId} price changed {Old} -> {New}", product.Id, oldPrice, product.EffectivePrice);
-        }
-
-        private void PublishStockChange(CatalogItem product, int oldStock)
-        {
-            if (oldStock == product.TotalStock) return;
-
-            db.Enqueue(new ProductStockChangedIntegrationEvent(product.Id, product.TotalStock, oldStock));
         }
 
         private async Task<IReadOnlyCollection<CategoryBreadcrumbDto>> BuildBreadcrumbs(int? categoryId, CancellationToken ct)

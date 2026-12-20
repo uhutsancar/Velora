@@ -38,5 +38,8 @@ namespace PaymentService.Api.IntegrationEvents.Events
         public string PaymentProvider { get; set; } = default!;
 
         public string PaymentMethodToken { get; set; } = default!;
+
+        /// <summary>When the stock hold ends; null on events from before it was introduced.</summary>
+        public DateTimeOffset? ReservationExpiresAtUtc { get; set; }
     }
 }

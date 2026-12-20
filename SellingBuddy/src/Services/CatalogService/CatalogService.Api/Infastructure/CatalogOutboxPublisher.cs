@@ -1,5 +1,6 @@
 using CatalogService.Api.Core.Domain;
 using CatalogService.Api.Infrastructure.Context;
+using EventBus.Base;
 using EventBus.Base.Abstraction;
 using EventBus.Base.Events;
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,8 @@ public sealed class CatalogOutboxPublisher : BackgroundService
         var eventBus = scope.ServiceProvider.GetRequiredService<IEventBus>();
         var messages = await db.OutboxMessages
             .Where(item => item.ProcessedAtUtc == null)
-            .OrderBy(item => item.OccurredAtUtc)
+            .OrderBy(item => item.Attempts)
+            .ThenBy(item => item.OccurredAtUtc)
             .Take(50)
             .ToListAsync(ct);
 
@@ -55,6 +57,10 @@ public sealed class CatalogOutboxPublisher : BackgroundService
                 message.Attempts += 1;
                 message.LastError = ex.Message.Length > 2000 ? ex.Message[..2000] : ex.Message;
                 logger.LogWarning(ex, "Outbox message {MessageId} publish failed (attempt {Attempt}).", message.Id, message.Attempts);
+
+                // An unroutable event says nothing about the next one. Anything else means
+                // the broker is in trouble and the whole batch should wait.
+                if (ex is UnroutableEventException) continue;
                 break;
             }
         }

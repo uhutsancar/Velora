@@ -11,6 +11,9 @@ public enum StockReservationStatus
 /// <summary>A durable, idempotent inventory hold for one order line.</summary>
 public sealed class StockReservation
 {
+    /// <summary>How long stock is held for an unpaid order.</summary>
+    public static readonly TimeSpan HoldDuration = TimeSpan.FromMinutes(15);
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid OrderId { get; set; }
     public Guid SourceEventId { get; set; }
@@ -19,7 +22,7 @@ public sealed class StockReservation
     public int Quantity { get; set; }
     public StockReservationStatus Status { get; set; } = StockReservationStatus.Reserved;
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-    public DateTime ExpiresAtUtc { get; set; } = DateTime.UtcNow.AddMinutes(15);
+    public DateTime ExpiresAtUtc { get; set; } = DateTime.UtcNow.Add(HoldDuration);
     public DateTime? SettledAtUtc { get; set; }
 }
 

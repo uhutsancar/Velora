@@ -16,5 +16,11 @@ namespace EventBus.Base.Abstraction
         void Subscribe<T, TH>() where T : IntegrationEvent where TH : IIntegrationEventHandler<T>;
 
         void UnSubscribe<T, TH>() where T : IntegrationEvent where TH : IIntegrationEventHandler<T>;
+
+        /// <summary>
+        /// Stops routing an event to this service after its handler was removed in a later
+        /// release. Safe to call on every start; does nothing when there is nothing to retire.
+        /// </summary>
+        void RetireSubscription(string eventName);
     }
 }

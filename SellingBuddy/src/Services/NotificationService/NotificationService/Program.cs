@@ -23,6 +23,8 @@ builder.Services.AddTransient<OrderPaymentSuccessIntegrationEventHandler>();
 builder.Services.AddTransient<OrderStatusChangedIntegrationEventHandler>();
 builder.Services.AddTransient<OrderPaidIntegrationEventHandler>();
 builder.Services.AddTransient<ProductStockChangedIntegrationEventHandler>();
+builder.Services.AddTransient<ProductPriceChangedIntegrationEventHandler>();
+builder.Services.AddTransient<StockSettlementFailedIntegrationEventHandler>();
 
 builder.Services.AddVeloraEventBus(builder.Configuration, "NotificationService");
 builder.Services.AddVeloraHealthChecks(builder.Configuration);
@@ -38,6 +40,8 @@ eventBus.Subscribe<OrderPaymentSuccessIntegrationEvent, OrderPaymentSuccessInteg
 eventBus.Subscribe<OrderStatusChangedIntegrationEvent, OrderStatusChangedIntegrationEventHandler>();
 eventBus.Subscribe<OrderPaidIntegrationEvent, OrderPaidIntegrationEventHandler>();
 eventBus.Subscribe<ProductStockChangedIntegrationEvent, ProductStockChangedIntegrationEventHandler>();
+eventBus.Subscribe<ProductPriceChangedIntegrationEvent, ProductPriceChangedIntegrationEventHandler>();
+eventBus.Subscribe<StockSettlementFailedIntegrationEvent, StockSettlementFailedIntegrationEventHandler>();
 
 Console.WriteLine("Velora NotificationService is listening on RabbitMQ...");
 

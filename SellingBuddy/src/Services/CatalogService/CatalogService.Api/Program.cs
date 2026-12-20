@@ -57,7 +57,7 @@ builder.Services.AddScoped<IProductQueryService, ProductQueryService>();
 builder.Services.AddScoped<IProductAdminService, ProductAdminService>();
 
 // Event handlers must be resolvable from the DI scope the event bus creates.
-builder.Services.AddTransient<OrderCreatedIntegrationEventHandler>();
+builder.Services.AddTransient<OrderAwaitingValidationIntegrationEventHandler>();
 builder.Services.AddTransient<OrderPaidIntegrationEventHandler>();
 builder.Services.AddTransient<OrderPaymentFailedIntegrationEventHandler>();
 
@@ -161,8 +161,11 @@ app.RegisterWithConsul(app.Lifetime);
 
 var eventBus = app.Services.GetRequiredService<IEventBus>();
 
-// Inventory is adjusted when a checkout is accepted by BasketService...
-eventBus.Subscribe<OrderCreatedIntegrationEvent, OrderCreatedIntegrationEventHandler>();
+// Inventory is adjusted once OrderService has saved the order...
+eventBus.Subscribe<OrderAwaitingValidationIntegrationEvent, OrderAwaitingValidationIntegrationEventHandler>();
+
+// Earlier releases reserved stock straight from the checkout event.
+eventBus.RetireSubscription("OrderCreated");
 
 // ...and the coupon is redeemed only once the payment actually succeeds.
 eventBus.Subscribe<OrderPaidIntegrationEvent, OrderPaidIntegrationEventHandler>();

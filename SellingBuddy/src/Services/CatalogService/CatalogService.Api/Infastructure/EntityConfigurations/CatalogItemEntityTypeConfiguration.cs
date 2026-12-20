@@ -43,6 +43,8 @@ namespace CatalogService.Api.Infrastructure.EntityConfigurations
             builder.Property(ci => ci.MetaDescription).HasMaxLength(400);
             builder.Property(ci => ci.Tags).HasMaxLength(500);
 
+            builder.Property(ci => ci.StockVersion).IsConcurrencyToken();
+
             builder.Property(ci => ci.PictureFileName).IsRequired(false);
 
             // Computed in code from the other columns; never persisted.

@@ -56,10 +56,7 @@ public sealed class OrderPaymentFailedIntegrationEventHandler : IIntegrationEven
         }
 
         foreach (var product in products.Values)
-            db.Enqueue(new ProductStockChangedIntegrationEvent(
-                product.Id,
-                product.TotalStock,
-                oldStocks[product.Id]));
+            db.EnqueueStockChange(product, oldStocks[product.Id]);
 
         if (couponReservation is not null)
         {

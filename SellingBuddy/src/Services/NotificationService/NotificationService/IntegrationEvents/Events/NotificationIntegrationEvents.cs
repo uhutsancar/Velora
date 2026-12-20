@@ -60,5 +60,33 @@ namespace NotificationService.IntegrationEvents.Events
         public int NewStock { get; set; }
 
         public int OldStock { get; set; }
+
+        /// <summary>
+        /// Grows with every stock change of the product. A consumer that stores NewStock must
+        /// only write when this is higher than the version it already has.
+        /// </summary>
+        public long AggregateVersion { get; set; }
+    }
+
+    /// <summary>Mirror of the CatalogService price contract.</summary>
+    public class ProductPriceChangedIntegrationEvent : IntegrationEvent
+    {
+        public int ProductId { get; set; }
+
+        public decimal NewPrice { get; set; }
+
+        public decimal OldPrice { get; set; }
+    }
+
+    /// <summary>Mirror of the CatalogService alert for an order that was paid without stock behind it.</summary>
+    public class StockSettlementFailedIntegrationEvent : IntegrationEvent
+    {
+        public Guid OrderId { get; set; }
+
+        public string OrderNumber { get; set; } = default!;
+
+        public decimal TotalAmount { get; set; }
+
+        public string Reason { get; set; } = default!;
     }
 }

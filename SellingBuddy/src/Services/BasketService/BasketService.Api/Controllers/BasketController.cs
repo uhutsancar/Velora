@@ -2,7 +2,6 @@ using BasketService.Api.Core.Application.Repository;
 using BasketService.Api.Core.Application.Services;
 using BasketService.Api.Core.Domain.Models;
 using BasketService.Api.IntegrationEvents.Events;
-using EventBus.Base.Abstraction;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Net;
@@ -22,7 +21,6 @@ namespace BasketService.Api.Controllers
 
         private readonly IBasketRepository repository;
         private readonly IIdentityService identityService;
-        private readonly IEventBus eventBus;
         private readonly ICatalogQuoteClient catalogQuotes;
         private readonly ILogger<BasketController> logger;
 
@@ -30,13 +28,11 @@ namespace BasketService.Api.Controllers
             ILogger<BasketController> logger,
             IBasketRepository repository,
             IIdentityService identityService,
-            IEventBus eventBus,
             ICatalogQuoteClient catalogQuotes)
         {
             this.logger = logger;
             this.repository = repository;
             this.identityService = identityService;
-            this.eventBus = eventBus;
             this.catalogQuotes = catalogQuotes;
         }
 
@@ -263,19 +259,9 @@ namespace BasketService.Api.Controllers
                     basketCheckout.PaymentMethodToken,
                     basket);
 
-                try
-                {
-                    eventBus.Publish(eventMessage);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Failed to publish OrderCreated event {IntegrationEventId}", eventMessage.Id);
-                    throw;
-                }
-
-                // Persist only after the broker confirms. A crash before this point can
-                // republish the same deterministic OrderId; downstream effects deduplicate it.
-                await repository.TryRegisterCheckoutAsync(userId, checkoutId, requestHash);
+                // Accepting the request and queuing its event is one atomic write. From here on
+                // CheckoutOutboxPublisher owns delivery, so 202 is a promise we can keep.
+                await repository.TryAcceptCheckoutAsync(userId, checkoutId, requestHash, eventMessage);
 
                 return Accepted();
             }

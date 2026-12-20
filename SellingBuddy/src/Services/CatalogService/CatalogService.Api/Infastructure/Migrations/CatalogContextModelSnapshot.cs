@@ -256,6 +256,10 @@ namespace CatalogService.Api.Infastructure.Migrations
                     b.Property<int>("SoldCount")
                         .HasColumnType("int");
 
+                    b.Property<long>("StockVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Tags")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");

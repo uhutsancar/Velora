@@ -30,6 +30,13 @@ namespace CatalogService.Api.Core.Domain
 
         public bool OnReorder { get; set; }
 
+        /// <summary>
+        /// Grows with every stock change. Published with the event so consumers can ignore an
+        /// older snapshot, and used as a concurrency token so a back-office edit cannot
+        /// overwrite a reservation made after the product was loaded.
+        /// </summary>
+        public long StockVersion { get; set; }
+
         // ---------- Velora commerce fields ----------
 
         /// <summary>SEO friendly unique identifier used in storefront URLs.</summary>

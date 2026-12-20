@@ -142,10 +142,11 @@ sequenceDiagram
     C->>B: POST /basket/checkout with x-request-id
     B->>K: Price this cart and coupon
     K-->>B: Authoritative quote
-    B--)O: OrderCreated
-    B--)K: OrderCreated
+    B->>B: Save the checkout and its event in Redis
     B-->>C: 202 Accepted
+    B--)O: OrderCreated
     O->>O: Save the order
+    O--)K: OrderAwaitingValidation
     K->>K: Hold stock and coupon in one transaction
     alt Stock is available
         K--)O: StockReservationConfirmed
@@ -167,7 +168,20 @@ sequenceDiagram
 
 ### Events
 
-<p align="center"><img src=".github/assets/event-map.svg" width="100%" alt="Nine events and which service publishes or consumes each: 15 subscriptions in total" /></p>
+| Event | Published by | Consumed by |
+|---|---|---|
+| `OrderCreated` | Basket | Basket, Order |
+| `OrderAwaitingValidation` | Order | Catalog |
+| `StockReservationConfirmed` | Catalog | Order |
+| `StockReservationRejected` | Catalog | Order |
+| `OrderStarted` | Order | Payment |
+| `OrderPaymentSuccess` | Payment | Order, Notification |
+| `OrderPaymentFailed` | Payment | Order, Catalog, Notification |
+| `OrderPaid` | Order | Catalog, Notification |
+| `OrderStatusChanged` | Order | Notification |
+| `ProductStockChanged` | Catalog | Notification |
+| `ProductPriceChanged` | Catalog | Notification |
+| `StockSettlementFailed` | Catalog | Notification |
 
 ### Order status
 
@@ -181,11 +195,22 @@ sequenceDiagram
 
 <p align="center"><img src=".github/assets/stock-race.svg" width="100%" alt="Recorded test: five buyers check out the last four items at once. Four orders are paid, the fifth is cancelled without a charge, and stock ends at zero" /></p>
 
-Catalog holds every line of an order in one serializable SQL transaction, so either the whole order gets its stock or none of it does. A hold that is never paid for expires after 15 minutes, and the stock and coupon become available again.
+Catalog holds every line of an order in one serializable SQL transaction, so either the whole order gets its stock or none of it does. A hold that is never paid for expires after 15 minutes, and the stock and coupon become available again. Payment knows that deadline and declines to charge after it. If a payment still arrives for stock that is gone, Catalog logs an error and publishes `StockSettlementFailed` so someone can refund it.
 
 ### An event is not lost between the database and the broker
 
 <p align="center"><img src=".github/assets/outbox.svg" width="100%" alt="Transactional outbox: the change and the event are saved in one SQL transaction, a worker publishes the event with broker confirms, and failed messages go to a dead-letter queue" /></p>
+
+Basket has no SQL database, so its outbox lives in Redis: accepting a checkout and queuing its event is one atomic script.
+
+### A failing message is retried, then kept
+
+A message whose handler throws waits 5 seconds in `<queue>.retry` and comes back, up to three times. After that it moves to `<queue>.dlx` and an error is logged. `EventBus__MaxRetryAttempts` and `EventBus__RetryDelaySeconds` change the numbers. Once the cause is fixed, put the messages back:
+
+```powershell
+$env:EventBus__UserName = '...'; $env:EventBus__Password = '...'
+dotnet run --project tools/Velora.DlqReplay -- OrderService.OrderPaymentSuccess
+```
 
 <details>
 <summary><b>Repeated requests and repeated events</b></summary>
@@ -195,6 +220,8 @@ Catalog holds every line of an order in one serializable SQL transaction, so eit
 - That UUID becomes the order id, so a redelivered `OrderCreated` finds the existing order and the existing reservation.
 - Prices, discounts and stock numbers sent by the browser are ignored. Basket asks Catalog again right before accepting.
 - Cart writes use a version check in Redis, so two open tabs cannot silently overwrite each other.
+- Orders carry a SQL `rowversion`. When a payment and a cancellation hit the same order at once, the second write fails: the event is retried against the new status, and the back office gets a `409`.
+- `ProductStockChanged` carries `AggregateVersion`, so a consumer that stores the stock can ignore an older event that arrives late.
 
 </details>
 
@@ -375,7 +402,7 @@ Most confidence comes from scripts that use a running system the way a customer 
 | Script | What it checks | Checks |
 |---|---|---:|
 | [`verify-stack.py`](scripts/verify-stack.py) | Every API area, a full purchase, permissions, admin changes reaching the storefront | 61 |
-| [`verify-eventbus.py`](scripts/verify-eventbus.py) | Each event reaches each queue and has its effect, nothing lands in a dead-letter queue | 34 |
+| [`verify-eventbus.py`](scripts/verify-eventbus.py) | Each event reaches each queue and has its effect, nothing lands in a dead-letter queue | 36 |
 | [`verify-live-load.py`](scripts/verify-live-load.py) | Simultaneous buyers, stock never below zero, latency | 23 |
 | [`verify-chart.py`](scripts/verify-chart.py) | Helm chart rules for every environment. Needs no running stack | 54 |
 
@@ -418,7 +445,7 @@ velora/
 deploy/                    Helm chart and local Kubernetes infrastructure
 scripts/                   start, build, deploy and verification scripts
 docs/                      setup guides, test results and readiness status
-tools/                     Azure Service Bus observer
+tools/                     Azure Service Bus observer, dead-letter replay
 ```
 
 The backend lives under `SellingBuddy`, the name the solution started with.
@@ -427,8 +454,8 @@ The backend lives under `SellingBuddy`, the name the solution started with.
 
 - **No real payments.** A provider integration, signed webhooks, refunds and reconciliation are still to be built.
 - **No e-mail or SMS.** Notification handles the events but only writes to the log.
-- **Basket has no outbox.** It publishes directly and waits for the broker. A crash at the wrong moment is safe to retry but not recovered automatically.
-- **A slow broker can dead-letter a payment message.** Payment publishes its result directly. If RabbitMQ does not confirm within 10 seconds, the message it was handling goes to the dead-letter queue without another attempt. There is no replay tool yet.
+- **Payment has no outbox.** It has no database and publishes its result directly. If RabbitMQ does not confirm in time, the message it was handling is retried, so a real provider must use the order id as its idempotency key.
+- **Notification does not remember what it handled.** A repeated event is only a repeated log line today. Sending real e-mail needs a table of processed event ids first.
 - **Catalog runs as one replica** because uploaded images are on a local volume. Object storage comes first.
 - **Tokens are in `localStorage`,** which is exposed if the site ever has an XSS hole. Http-only cookies are planned.
 - **Not built yet:** password reset, two-factor sign-in, a full audit log, and tested backup and restore.

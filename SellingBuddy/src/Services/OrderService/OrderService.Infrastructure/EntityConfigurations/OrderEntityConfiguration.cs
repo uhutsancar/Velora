@@ -16,6 +16,12 @@ namespace OrderService.Infrastructure.EntityConfigurations
 
             builder.Ignore(o => o.DomainEvents);
             builder.Ignore(o => o.OrderStatusId);
+            builder.Ignore(o => o.IsAwaitingStock);
+            builder.Ignore(o => o.IsPaymentCaptured);
+
+            // The state machine runs in memory. This is what makes its decision hold when two
+            // replicas, or a payment event and the back office, change one order at once.
+            builder.Property<byte[]>("RowVersion").IsRowVersion();
 
             builder.Property(o => o.OrderNumber).IsRequired().HasMaxLength(32);
             builder.Property(o => o.UserId).HasMaxLength(64);

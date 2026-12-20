@@ -41,14 +41,20 @@ namespace PaymentService.Api.IntegrationEvents.EventHandlers
             var sandboxEnabled = string.Equals(mode, "Sandbox", StringComparison.OrdinalIgnoreCase)
                 && (environment.IsDevelopment() || configuration.GetValue<bool>("Payment:AllowSandbox"));
 
+            // A delayed or replayed event must not charge for stock that went back on sale.
+            var reservationExpired = @event.ReservationExpiresAtUtc is { } expiresAtUtc && expiresAtUtc <= DateTimeOffset.UtcNow;
+
             var paymentSucceeded = sandboxEnabled
+                && !reservationExpired
                 && string.Equals(@event.PaymentProvider, "sandbox", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(@event.PaymentMethodToken)
                 && @event.PaymentMethodToken.StartsWith("sandbox_approved", StringComparison.Ordinal);
 
-            var failureReason = sandboxEnabled
-                ? "Sandbox payment token was declined."
-                : "No production payment provider is configured.";
+            var failureReason = reservationExpired
+                ? "The stock reservation expired before the payment was taken."
+                : sandboxEnabled
+                    ? "Sandbox payment token was declined."
+                    : "No production payment provider is configured.";
 
             IntegrationEvent result = paymentSucceeded
                 ? new OrderPaymentSuccessIntegrationEvent(@event.OrderId, @event.OrderNumber, @event.TotalAmount)

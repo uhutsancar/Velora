@@ -107,4 +107,42 @@ namespace NotificationService.IntegrationEvents.EventHandlers
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>A price drop is what a wishlist reminder would be built on.</summary>
+    public class ProductPriceChangedIntegrationEventHandler : IIntegrationEventHandler<ProductPriceChangedIntegrationEvent>
+    {
+        private readonly ILogger<ProductPriceChangedIntegrationEventHandler> logger;
+
+        public ProductPriceChangedIntegrationEventHandler(ILogger<ProductPriceChangedIntegrationEventHandler> logger)
+        {
+            this.logger = logger;
+        }
+
+        public Task Handle(ProductPriceChangedIntegrationEvent @event)
+        {
+            logger.LogInformation("[NOTIFY] {ProductId} numaralı ürünün fiyatı {OldPrice} -> {NewPrice} olarak değişti.",
+                @event.ProductId, @event.OldPrice, @event.NewPrice);
+
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Operational alert: the customer paid but the stock was no longer held.</summary>
+    public class StockSettlementFailedIntegrationEventHandler : IIntegrationEventHandler<StockSettlementFailedIntegrationEvent>
+    {
+        private readonly ILogger<StockSettlementFailedIntegrationEventHandler> logger;
+
+        public StockSettlementFailedIntegrationEventHandler(ILogger<StockSettlementFailedIntegrationEventHandler> logger)
+        {
+            this.logger = logger;
+        }
+
+        public Task Handle(StockSettlementFailedIntegrationEvent @event)
+        {
+            logger.LogError("[NOTIFY] {OrderNumber} ({OrderId}) siparişi ödendi ama stoğu ayrılamadı, iade veya mutabakat gerekiyor. Tutar {Total}: {Reason}",
+                @event.OrderNumber, @event.OrderId, @event.TotalAmount, @event.Reason);
+
+            return Task.CompletedTask;
+        }
+    }
 }

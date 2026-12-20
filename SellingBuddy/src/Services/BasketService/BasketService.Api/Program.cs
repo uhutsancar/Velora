@@ -2,6 +2,7 @@ using Velora.Shared.Health;
 using BasketService.Api.Core.Application.Repository;
 using BasketService.Api.Core.Application.Services;
 using BasketService.Api.Extensions;
+using BasketService.Api.Infrastructure;
 using BasketService.Api.Infrastructure.Repository;
 using BasketService.Api.Infrastructure.Clients;
 using BasketService.Api.IntegrationEvents.EventHandlers;
@@ -61,6 +62,7 @@ builder.Services.AddHttpClient<ICatalogQuoteClient, CatalogQuoteClient>(client =
 builder.Services.AddTransient<OrderCreatedIntegrationEventHandler>();
 
 builder.Services.AddVeloraEventBus(builder.Configuration, "BasketService");
+builder.Services.AddHostedService<CheckoutOutboxPublisher>();
 builder.Services.AddVeloraHealthChecks(builder.Configuration);
 
 var app = builder.Build();

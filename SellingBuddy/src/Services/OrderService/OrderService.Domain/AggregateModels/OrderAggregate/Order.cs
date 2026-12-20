@@ -83,6 +83,14 @@ namespace OrderService.Domain.AggregateModels.OrderAggregate
         /// <summary>Read-only projection of the backing status id for queries and mapping.</summary>
         public int OrderStatusId => orderStatusId;
 
+        /// <summary>The stock answer is still outstanding.</summary>
+        public bool IsAwaitingStock =>
+            orderStatusId == OrderStatus.Submitted.Id || orderStatusId == OrderStatus.AwaitingValidation.Id;
+
+        /// <summary>The customer has been charged.</summary>
+        public bool IsPaymentCaptured =>
+            orderStatusId == OrderStatus.Paid.Id || orderStatusId == OrderStatus.Shipped.Id;
+
         public IReadOnlyCollection<OrderItem> OrderItems => _orderItems;
 
         public void AddOrderItem(int productId, string productName, decimal unitPrice, string pictureUrl, int units = 1, int? variantId = null, string? variantLabel = null)
@@ -125,7 +133,7 @@ namespace OrderService.Domain.AggregateModels.OrderAggregate
             if (orderStatusId == OrderStatus.StockConfirmed.Id)
                 return;
 
-            if (orderStatusId != OrderStatus.Submitted.Id && orderStatusId != OrderStatus.AwaitingValidation.Id)
+            if (!IsAwaitingStock)
                 ThrowInvalidTransition(OrderStatus.StockConfirmed);
 
             orderStatusId = OrderStatus.StockConfirmed.Id;

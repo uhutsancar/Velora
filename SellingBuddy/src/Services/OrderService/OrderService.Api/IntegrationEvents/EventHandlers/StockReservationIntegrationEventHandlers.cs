@@ -11,18 +11,27 @@ public sealed class StockReservationConfirmedIntegrationEventHandler
 {
     private readonly IOrderRepository orders;
     private readonly IIntegrationEventOutbox outbox;
+    private readonly ILogger<StockReservationConfirmedIntegrationEventHandler> logger;
 
-    public StockReservationConfirmedIntegrationEventHandler(IOrderRepository orders, IIntegrationEventOutbox outbox)
+    public StockReservationConfirmedIntegrationEventHandler(
+        IOrderRepository orders,
+        IIntegrationEventOutbox outbox,
+        ILogger<StockReservationConfirmedIntegrationEventHandler> logger)
     {
         this.orders = orders;
         this.outbox = outbox;
+        this.logger = logger;
     }
 
     public async Task Handle(StockReservationConfirmedIntegrationEvent @event)
     {
-        var order = await orders.GetWithItemsAsync(@event.OrderId);
-        if (order is null || order.OrderStatusId is 3 or 4 or 5 or 6)
+        var order = await orders.GetForEventAsync(@event.OrderId, nameof(StockReservationConfirmedIntegrationEvent));
+        if (!order.IsAwaitingStock)
+        {
+            logger.LogInformation("Stock confirmation for order {OrderNumber} ignored, it is already in status {StatusId}.",
+                order.OrderNumber, order.OrderStatusId);
             return;
+        }
 
         order.SetStockConfirmedStatus();
         outbox.Enqueue(new OrderStartedIntegrationEvent(
@@ -33,7 +42,8 @@ public sealed class StockReservationConfirmedIntegrationEventHandler
             order.TotalAmount,
             order.Currency,
             order.PaymentProvider,
-            order.PaymentMethodToken));
+            order.PaymentMethodToken,
+            @event.ExpiresAtUtc));
         orders.Update(order);
         await orders.UnitOfWork.SaveEntitiesAsync();
     }
@@ -48,12 +58,12 @@ public sealed class StockReservationRejectedIntegrationEventHandler
 
     public async Task Handle(StockReservationRejectedIntegrationEvent @event)
     {
-        var order = await orders.GetWithItemsAsync(@event.OrderId);
-        if (order is null || order.OrderStatusId == OrderStatus.Cancelled.Id)
+        var order = await orders.GetForEventAsync(@event.OrderId, nameof(StockReservationRejectedIntegrationEvent));
+        if (order.OrderStatusId == OrderStatus.Cancelled.Id)
             return;
 
         // A late rejection cannot undo money movement. It requires reconciliation.
-        if (order.OrderStatusId is 4 or 5)
+        if (order.IsPaymentCaptured)
             throw new InvalidOperationException($"Late stock rejection for paid order {order.Id}.");
 
         order.SetCancelledStatus($"Stock reservation rejected: {@event.Reason}");

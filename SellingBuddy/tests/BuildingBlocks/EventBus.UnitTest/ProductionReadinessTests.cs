@@ -1,4 +1,5 @@
 using EventBus.Base.Events;
+using Newtonsoft.Json;
 using OrderService.Domain.AggregateModels.OrderAggregate;
 
 namespace EventBus.UnitTest;
@@ -34,5 +35,20 @@ public sealed class ProductionReadinessTests
         Assert.AreEqual(causationId, integrationEvent.CausationId);
         Assert.AreNotEqual(Guid.Empty, integrationEvent.Id);
         Assert.AreEqual(1, integrationEvent.SchemaVersion);
+    }
+
+    [TestMethod]
+    public void Integration_event_identity_survives_the_wire()
+    {
+        var published = new IntegrationEvent();
+        published.SetContext(Guid.NewGuid(), Guid.NewGuid());
+
+        var received = JsonConvert.DeserializeObject<IntegrationEvent>(JsonConvert.SerializeObject(published))!;
+
+        // A consumer can only recognise a redelivery if the id is the publisher's.
+        Assert.AreEqual(published.Id, received.Id);
+        Assert.AreEqual(published.CreatedDate, received.CreatedDate);
+        Assert.AreEqual(published.CorrelationId, received.CorrelationId);
+        Assert.AreEqual(published.CausationId, received.CausationId);
     }
 }

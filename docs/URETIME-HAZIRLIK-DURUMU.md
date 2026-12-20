@@ -34,8 +34,8 @@ operasyonu olmadan kapatilamayacak isi ifade eder.
 | P0-02 Kart verisi ve gercek odeme | Kismi / Dis | PAN/CVV/son kullanma tarihi domain, DB ve olaylardan kaldirildi; token referansi kullaniliyor. Gercek PSP, imzali webhook ve mutabakat yok; Production bilincli olarak fail-closed. |
 | P0-03 Stok rezervasyonu | Tamam | SQL'de benzersiz rezervasyon, transaction, onay/red, odemeden sonra tuketim, red/timeout telafisi var. |
 | P0-04 Durum makinesi ve para | Kismi | Tekrar ve gecersiz gecisler engelleniyor; Paid siparis dogrudan iptal edilemiyor. PSP iade/authorization/capture durumlari ve audit'li iade operasyonu yok. |
-| P0-05 Kalici checkout kimligi | Kismi | Istemci UUID, istek hash'i, Redis AOF kaydi, dagitik kilit ve ayni anahtar/farkli icerik icin 409 var. Kabul kaydi ilk mesajla ayni SQL transaction'inda degil. |
-| P0-06 Transactional outbox | Kismi | Order ve Catalog is verisiyle olayi ayni SQL transaction'inda outbox'a yazar; confirm sonrasi isaretler. Basket checkout siniri Redis + confirmed publish kullaniyor. |
+| P0-05 Kalici checkout kimligi | Kismi | Istemci UUID, istek hash'i, Redis AOF kaydi, dagitik kilit ve ayni anahtar/farkli icerik icin 409 var. Kabul kaydi ile ilk mesaj Redis'te tek atomik script ile yazilir; SQL transaction'i degildir. |
+| P0-06 Transactional outbox | Kismi | Order ve Catalog is verisiyle olayi ayni SQL transaction'inda outbox'a yazar; confirm sonrasi isaretler. Basket checkout olayi Redis outbox'ina yazilir, worker broker onayindan sonra siler. Payment sonucu dogrudan yayinlar. |
 | P0-07 Kalici tuketici tekillestirme | Kismi | Siparis, stok, kupon ve durum gecislerinde business-key/unique constraint idempotency var. Tum handler'lar icin ortak transactional inbox yok. |
 | P0-08 Broker onayi/toparlanma | Tamam | Publisher confirm, mandatory/return, retry, otomatik kanal/baglanti toparlama, yeniden abonelik ve servis bazli DLQ var. Canli broker restart sonrasi 15/15 consumer ve 34/34 mesaj testi yeniden gecti. |
 | P0-09 Desteklenen runtime | Tamam | 16 solution projesi ve Azure observer araci .NET 10; SDK `global.json` ile sabit, container ve CI .NET 10. |
@@ -45,7 +45,7 @@ operasyonu olmadan kapatilamayacak isi ifade eder.
 | Madde | Durum | Bugunku durum |
 |---|---|---|
 | P1-01 Olay sozlesmesi/surum | Kismi | EventId, correlation, causation, zaman ve trace header'lari var; paylasilan surumlu contract paketi/AsyncAPI gecisi yok. |
-| P1-02 Retry ve DLQ | Kismi | Sinirli retry ve servis bazli DLX/DLQ var; yetkili replay operasyonu ve hata siniflandirma runbook'u eksik. |
+| P1-02 Retry ve DLQ | Kismi | Gecikmeli retry kuyrugu (3 deneme, 5 sn), servis bazli DLX/DLQ ve `tools/Velora.DlqReplay` var; hata siniflandirma runbook'u eksik. |
 | P1-03 Kapasite/kapanis | Kismi | Prefetch 16, consumer ACK/NACK ve connection recovery var; gercek uzun sureli yukta graceful shutdown esigi ayrica olculmeli. |
 | P1-04 Sepet CAS/temizlik | Tamam | Redis optimistic CAS ve snapshot surumu, checkout sonrasi yalniz ilgili surumun temizlenmesi var. |
 | P1-05 Kupon kotasi | Tamam | SQL transaction, siparis+kupon benzersiz kullanim ve odemeye bagli tuketim var. |

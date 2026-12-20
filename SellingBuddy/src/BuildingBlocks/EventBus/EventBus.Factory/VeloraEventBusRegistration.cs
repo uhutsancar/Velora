@@ -19,6 +19,8 @@ namespace EventBus.Factory
     ///   EventBus:RetryCount        connection retry attempts, default 5
     ///   EventBus:PrefetchCount      unacknowledged messages per consumer, default 16
     ///   EventBus:PublisherConfirmTimeoutSeconds  broker confirm timeout, default 10
+    ///   EventBus:MaxRetryAttempts   delayed redeliveries before dead-lettering, default 3 (RabbitMQ)
+    ///   EventBus:RetryDelaySeconds  pause before each redelivery, default 5 (RabbitMQ)
     ///   EventBus:HostName          RabbitMQ host, default localhost
     ///   EventBus:Port              RabbitMQ port, default 5672
     ///   EventBus:UserName          RabbitMQ user, default guest
@@ -54,6 +56,8 @@ namespace EventBus.Factory
                 ConnectionRetryCount = int.TryParse(section["RetryCount"], out var retry) && retry > 0 ? retry : 5,
                 PrefetchCount = ushort.TryParse(section["PrefetchCount"], out var prefetch) && prefetch > 0 ? prefetch : (ushort)16,
                 PublisherConfirmTimeoutSeconds = int.TryParse(section["PublisherConfirmTimeoutSeconds"], out var confirmTimeout) && confirmTimeout > 0 ? confirmTimeout : 10,
+                MaxRetryAttempts = int.TryParse(section["MaxRetryAttempts"], out var maxRetries) && maxRetries >= 0 ? maxRetries : 3,
+                RetryDelaySeconds = int.TryParse(section["RetryDelaySeconds"], out var retryDelay) && retryDelay > 0 ? retryDelay : 5,
                 DefaultTopicName = Fallback(section["TopicName"], "SellingBuddyEventBus"),
                 EventNameSuffix = "IntegrationEvent",
                 SubscriberClientAppName = subscriberClientAppName,

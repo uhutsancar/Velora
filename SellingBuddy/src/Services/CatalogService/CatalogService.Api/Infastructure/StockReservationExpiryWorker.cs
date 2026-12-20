@@ -121,7 +121,7 @@ public sealed class StockReservationExpiryWorker : BackgroundService
 
             product.OnReorder = product.TotalStock <= product.RestockThreshold;
             product.UpdatedAtUtc = now;
-            db.Enqueue(new ProductStockChangedIntegrationEvent(product.Id, product.TotalStock, oldStock));
+            db.EnqueueStockChange(product, oldStock);
         }
 
         var couponReservation = await db.CouponRedemptions

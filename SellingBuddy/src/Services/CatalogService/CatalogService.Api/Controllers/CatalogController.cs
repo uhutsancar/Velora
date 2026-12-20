@@ -173,10 +173,13 @@ namespace CatalogService.Api.Controllers
         {
             var catalogItem = await _catalogContext.CatalogItems
                 .AsTracking()
+                .Include(i => i.Variants)
                 .SingleOrDefaultAsync(i => i.Id == productToUpdate.Id);
 
             if (catalogItem is null)
                 return NotFound(new { Message = $"Item with id {productToUpdate.Id} not found." });
+
+            var oldStock = catalogItem.TotalStock;
 
             // Copy the mutable fields instead of swapping the tracked instance, so
             // navigation collections and the slug are not wiped out.
@@ -192,6 +195,7 @@ namespace CatalogService.Api.Controllers
             catalogItem.IsPublished = productToUpdate.IsPublished;
             catalogItem.UpdatedAtUtc = DateTime.UtcNow;
 
+            _catalogContext.EnqueueStockChange(catalogItem, oldStock);
             await _catalogContext.SaveChangesAsync();
 
             return CreatedAtAction(nameof(ItemByIdAsync), new { id = productToUpdate.Id }, null);

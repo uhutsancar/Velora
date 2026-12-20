@@ -14,7 +14,8 @@ namespace OrderService.Application.IntegrationEvents
         }
 
         public OrderStartedIntegrationEvent(Guid orderId, string orderNumber, string? userId, string? userName,
-            decimal totalAmount, string currency, string paymentProvider, string paymentMethodToken)
+            decimal totalAmount, string currency, string paymentProvider, string paymentMethodToken,
+            DateTimeOffset? reservationExpiresAtUtc)
         {
             OrderId = orderId;
             OrderNumber = orderNumber;
@@ -24,6 +25,7 @@ namespace OrderService.Application.IntegrationEvents
             Currency = currency;
             PaymentProvider = paymentProvider;
             PaymentMethodToken = paymentMethodToken;
+            ReservationExpiresAtUtc = reservationExpiresAtUtc;
         }
 
         public Guid OrderId { get; set; }
@@ -41,5 +43,11 @@ namespace OrderService.Application.IntegrationEvents
         public string PaymentProvider { get; set; } = default!;
 
         public string PaymentMethodToken { get; set; } = default!;
+
+        /// <summary>
+        /// When the stock hold ends. PaymentService must not charge after this moment: the
+        /// stock may already belong to another order.
+        /// </summary>
+        public DateTimeOffset? ReservationExpiresAtUtc { get; set; }
     }
 }

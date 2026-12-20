@@ -5,7 +5,8 @@ namespace BasketService.Api.IntegrationEvents.Events
 {
     /// <summary>
     /// Published when a customer confirms checkout. Consumed by OrderService (creates the
-    /// order), CatalogService (reserves stock) and BasketService itself (clears the basket).
+    /// order, which then asks CatalogService for stock) and BasketService itself (clears the
+    /// basket).
     /// </summary>
     public class OrderCreatedIntegrationEvent : IntegrationEvent
     {

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.Extensions.Logging;
+using OrderService.Application.IntegrationEvents;
 using OrderService.Application.Interfaces.Repositories;
 using OrderService.Domain.AggregateModels.OrderAggregate;
 
@@ -8,13 +9,16 @@ namespace OrderService.Application.Features.Commands.CreateOrder
     public class CreateOrderCommandHandler : IRequestHandler<CreateOrderCommand, bool>
     {
         private readonly IOrderRepository orderRepository;
+        private readonly IIntegrationEventOutbox outbox;
         private readonly ILogger<CreateOrderCommandHandler> logger;
 
         public CreateOrderCommandHandler(
             IOrderRepository orderRepository,
+            IIntegrationEventOutbox outbox,
             ILogger<CreateOrderCommandHandler> logger)
         {
             this.orderRepository = orderRepository;
+            this.outbox = outbox;
             this.logger = logger;
         }
 
@@ -53,6 +57,21 @@ namespace OrderService.Application.Features.Commands.CreateOrder
             order.SetAwaitingValidationStatus();
 
             await orderRepository.AddAsync(order);
+
+            // Saved together with the order, so stock can only ever be requested for an
+            // order that exists.
+            outbox.Enqueue(new OrderAwaitingValidationIntegrationEvent(
+                order.Id,
+                order.UserId,
+                order.CouponCode,
+                order.OrderItems
+                    .Select(item => new OrderStockItem
+                    {
+                        ProductId = item.ProductId,
+                        VariantId = item.VariantId,
+                        Quantity = item.Units
+                    })
+                    .ToList()));
 
             await orderRepository.UnitOfWork.SaveEntitiesAsync(cancellationToken);
 

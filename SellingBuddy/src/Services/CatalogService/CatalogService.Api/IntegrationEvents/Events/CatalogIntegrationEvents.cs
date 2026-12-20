@@ -30,11 +30,12 @@ namespace CatalogService.Api.IntegrationEvents.Events
         {
         }
 
-        public ProductStockChangedIntegrationEvent(int productId, int newStock, int oldStock)
+        public ProductStockChangedIntegrationEvent(int productId, int newStock, int oldStock, long aggregateVersion)
         {
             ProductId = productId;
             NewStock = newStock;
             OldStock = oldStock;
+            AggregateVersion = aggregateVersion;
         }
 
         public int ProductId { get; set; }
@@ -42,30 +43,81 @@ namespace CatalogService.Api.IntegrationEvents.Events
         public int NewStock { get; set; }
 
         public int OldStock { get; set; }
+
+        /// <summary>
+        /// Version of the product's stock, not of this schema. The event carries a snapshot and
+        /// delivery order is not guaranteed, so whoever stores it has to write with
+        /// <c>WHERE Version &lt; @AggregateVersion</c>.
+        /// </summary>
+        public long AggregateVersion { get; set; }
+    }
+
+    /// <summary>
+    /// Raised when an order was paid but its stock was no longer held. Needs a refund or a
+    /// manual decision.
+    /// </summary>
+    public class StockSettlementFailedIntegrationEvent : IntegrationEvent
+    {
+        public StockSettlementFailedIntegrationEvent()
+        {
+        }
+
+        public StockSettlementFailedIntegrationEvent(Guid orderId, string orderNumber, decimal totalAmount, string reason)
+        {
+            OrderId = orderId;
+            OrderNumber = orderNumber;
+            TotalAmount = totalAmount;
+            Reason = reason;
+        }
+
+        public Guid OrderId { get; set; }
+
+        public string OrderNumber { get; set; } = default!;
+
+        public decimal TotalAmount { get; set; }
+
+        public string Reason { get; set; } = default!;
     }
 
     // ---- Contracts owned by other services, mirrored here so this service can subscribe ----
 
     /// <summary>
-    /// Mirror of the event BasketService publishes at checkout. Property names must stay
-    /// identical: the bus matches on the event name and deserialises by shape.
+    /// Mirror of the event OrderService publishes once an order is saved. Property names must
+    /// stay identical: the bus matches on the event name and deserialises by shape.
     /// </summary>
-    public class OrderCreatedIntegrationEvent : IntegrationEvent
+    public class OrderAwaitingValidationIntegrationEvent : IntegrationEvent
     {
-        public Guid CheckoutId { get; set; }
+        public Guid OrderId { get; set; }
 
         public string UserId { get; set; } = default!;
 
-        public string UserName { get; set; } = default!;
+        public string? CouponCode { get; set; }
 
-        public CheckoutBasket Basket { get; set; } = new();
+        public List<OrderStockItem> Items { get; set; } = new();
+    }
+
+    public class OrderStockItem
+    {
+        public int ProductId { get; set; }
+
+        /// <summary>Optional variant selected in the storefront.</summary>
+        public int? VariantId { get; set; }
+
+        public int Quantity { get; set; }
     }
 
     public class StockReservationConfirmedIntegrationEvent : IntegrationEvent
     {
         public StockReservationConfirmedIntegrationEvent() { }
-        public StockReservationConfirmedIntegrationEvent(Guid orderId) => OrderId = orderId;
+        public StockReservationConfirmedIntegrationEvent(Guid orderId, DateTimeOffset expiresAtUtc)
+        {
+            OrderId = orderId;
+            ExpiresAtUtc = expiresAtUtc;
+        }
         public Guid OrderId { get; set; }
+
+        /// <summary>The hold ends here; a payment taken later has no stock behind it.</summary>
+        public DateTimeOffset ExpiresAtUtc { get; set; }
     }
 
     public class StockReservationRejectedIntegrationEvent : IntegrationEvent
@@ -87,17 +139,6 @@ namespace CatalogService.Api.IntegrationEvents.Events
         public string? ErrorMessage { get; set; }
     }
 
-    public class CheckoutBasket
-    {
-        public string BuyerId { get; set; } = default!;
-
-        public List<CheckoutBasketItem> Items { get; set; } = new();
-
-        public string? CouponCode { get; set; }
-
-        public decimal DiscountAmount { get; set; }
-    }
-
     /// <summary>Mirror of the event OrderService publishes once payment succeeds.</summary>
     public class OrderPaidIntegrationEvent : IntegrationEvent
     {
@@ -112,23 +153,5 @@ namespace CatalogService.Api.IntegrationEvents.Events
         public decimal DiscountAmount { get; set; }
 
         public decimal TotalAmount { get; set; }
-    }
-
-    public class CheckoutBasketItem
-    {
-        public string? Id { get; set; }
-
-        public int ProductId { get; set; }
-
-        public string ProductName { get; set; } = default!;
-
-        public decimal UnitPrice { get; set; }
-
-        public int Quantity { get; set; }
-
-        public string? PictureUrl { get; set; }
-
-        /// <summary>Optional variant selected in the storefront.</summary>
-        public int? VariantId { get; set; }
     }
 }

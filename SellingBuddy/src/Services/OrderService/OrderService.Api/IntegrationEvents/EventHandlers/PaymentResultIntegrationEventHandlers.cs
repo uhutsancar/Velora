@@ -1,6 +1,7 @@
 using EventBus.Base.Abstraction;
 using OrderService.Api.IntegrationEvents.Events;
 using OrderService.Application.Interfaces.Repositories;
+using OrderService.Domain.AggregateModels.OrderAggregate;
 
 namespace OrderService.Api.IntegrationEvents.EventHandlers
 {
@@ -23,13 +24,17 @@ namespace OrderService.Api.IntegrationEvents.EventHandlers
 
         public async Task Handle(OrderPaymentSuccessIntegrationEvent @event)
         {
-            var order = await orderRepository.GetWithItemsAsync(@event.OrderId);
+            var order = await orderRepository.GetForEventAsync(@event.OrderId, nameof(OrderPaymentSuccessIntegrationEvent));
 
-            if (order is null)
-            {
-                logger.LogWarning("Payment success received for unknown order {OrderId}.", @event.OrderId);
+            // Redelivery of a payment that was already booked.
+            if (order.IsPaymentCaptured)
                 return;
-            }
+
+            // SetPaidStatus rejects this below, which dead-letters the message. The log line
+            // is here because someone has to refund the customer.
+            if (order.OrderStatusId == OrderStatus.Cancelled.Id)
+                logger.LogError("Order {OrderNumber} ({OrderId}) was charged after it was cancelled, a refund is required.",
+                    order.OrderNumber, order.Id);
 
             order.SetPaidStatus();
 
@@ -56,13 +61,7 @@ namespace OrderService.Api.IntegrationEvents.EventHandlers
 
         public async Task Handle(OrderPaymentFailedIntegrationEvent @event)
         {
-            var order = await orderRepository.GetWithItemsAsync(@event.OrderId);
-
-            if (order is null)
-            {
-                logger.LogWarning("Payment failure received for unknown order {OrderId}.", @event.OrderId);
-                return;
-            }
+            var order = await orderRepository.GetForEventAsync(@event.OrderId, nameof(OrderPaymentFailedIntegrationEvent));
 
             order.SetCancelledStatus($"Ödeme alınamadı: {@event.ErrorMessage}");
 

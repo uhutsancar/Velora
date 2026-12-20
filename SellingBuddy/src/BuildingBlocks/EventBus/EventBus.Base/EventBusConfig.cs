@@ -7,6 +7,12 @@ namespace EventBus.Base
         public int ConnectionRetryCount { get; set; } = 5;
         public ushort PrefetchCount { get; set; } = 16;
         public int PublisherConfirmTimeoutSeconds { get; set; } = 10;
+
+        /// <summary>Delayed redeliveries a failing message gets before it is dead-lettered.</summary>
+        public int MaxRetryAttempts { get; set; } = 3;
+
+        /// <summary>Pause before each redelivery.</summary>
+        public int RetryDelaySeconds { get; set; } = 5;
         public string DefaultTopicName { get; set; } = "SellingBuddyEventBus";
         public string EventBusConnectionString { get; set; } = String.Empty;
         public string SubscriberClientAppName { get; set; } = String.Empty;

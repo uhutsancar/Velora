@@ -22,9 +22,9 @@ namespace BasketService.Api.IntegrationEvents.EventHandlers
 
         public async Task Handle(OrderCreatedIntegrationEvent @event)
         {
-            _logger.LogInformation("----- Handling integration event: {IntegrationEventId} at BasketService.Api - ({@IntegrationEvent})", @event.Id, @event);
+            _logger.LogInformation("Clearing the basket of {UserId} after checkout {CheckoutId}.", @event.UserId, @event.CheckoutId);
 
-            await _repository.DeleteBasketAsync(@event.UserId.ToString());
+            await _repository.ClearCheckedOutBasketAsync(@event.UserId, @event.CheckoutId);
         }
     }
 }

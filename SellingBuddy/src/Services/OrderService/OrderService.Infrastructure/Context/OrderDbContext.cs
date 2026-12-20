@@ -7,6 +7,7 @@ using OrderService.Infrastructure.Extensions;
 using OrderService.Application.Interfaces.Repositories;
 using EventBus.Base.Events;
 using Newtonsoft.Json;
+using Velora.Shared.Middleware;
 
 namespace OrderService.Infrastructure.Context
 {
@@ -45,13 +46,27 @@ namespace OrderService.Infrastructure.Context
         /// <summary>
         /// Commits the unit of work and dispatches the domain events raised by the
         /// aggregates that took part in it.
+        ///
+        /// Losing a write race surfaces as 409 to an HTTP caller. In an event handler the
+        /// same exception sends the message to the retry queue, and the next attempt loads
+        /// the order again and decides on its current status.
         /// </summary>
         public async Task<bool> SaveEntitiesAsync(CancellationToken cancellationToken = default)
         {
             if (mediator is not null)
                 await mediator.DispatchDomainEventsAsync(this);
 
-            await base.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await base.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw new ApiException(
+                    "Sipariş başka bir işlem tarafından güncellendi. Sayfayı yenileyip tekrar deneyin.",
+                    409,
+                    "order_version_conflict");
+            }
 
             return true;
         }
